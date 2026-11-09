@@ -1,0 +1,5 @@
+opencv-python>=4.7   # cv2.aruco.ArucoDetector needs OpenCV >= 4.7
+numpy
+pandas
+scipy
+matplotlib
