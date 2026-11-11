@@ -5,12 +5,18 @@ config.py
 All settings of the project in one place.
 If your recording looks different (other marker size, other CSV column
 names, sensor mounted differently, ...) you only have to change this file.
+
+Everyone changes only their own section:
+    Video / marker  -> Ines
+    IMU             -> Julius
+    GUI             -> Pia
 """
 
 import cv2
 
 # -----------------------------------------------------------------------------
 # Video / ArUco marker  (same marker as in lecture notebook 01: marker_42.png)
+# Owner: Ines
 # -----------------------------------------------------------------------------
 ARUCO_DICTIONARY = cv2.aruco.DICT_6X6_250
 MARKER_ID = 42
@@ -25,6 +31,7 @@ VIDEO_FORWARD_SIGN = +1
 
 # -----------------------------------------------------------------------------
 # IMU CSV file
+# Owner: Julius
 # -----------------------------------------------------------------------------
 # Names of the columns in the CSV file. Change the right-hand side so that it
 # matches the header of YOUR file, e.g. "Acceleration x (m/s^2)" for phyphox.
@@ -50,3 +57,10 @@ IMU_FORWARD_SIGN = +1
 # The IMU recording must start with the sled at rest for this many seconds.
 # The mean acceleration in this period (sensor offset) is subtracted.
 IMU_REST_DURATION_S = 0.5
+
+# -----------------------------------------------------------------------------
+# GUI
+# Owner: Pia
+# -----------------------------------------------------------------------------
+WINDOW_TITLE = "Luge Start Measurement"
+WINDOW_SIZE = "1100x800"   # width x height in pixels

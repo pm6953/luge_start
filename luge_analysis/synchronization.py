@@ -1,6 +1,7 @@
 """
-synchronization.py
+synchronization.py                Owner: Ines
 ==================
+(uses detect_imu_event from Julius and detect_video_event from Ines)
 
 Requirement: "Synchronize the two measurements".
 

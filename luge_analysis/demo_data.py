@@ -1,6 +1,7 @@
 """
-demo_data.py
+demo_data.py                      Owner: Pia
 ============
+(Julius and Ines say what the test data must look like: IMU format / video format)
 
 Creates SYNTHETIC test data, because we do not have a real recording yet:
     demo_data/demo_video.mp4 : side view of a sled with ArUco marker 42

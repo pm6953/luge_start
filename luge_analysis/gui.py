@@ -1,5 +1,5 @@
 """
-gui.py
+gui.py                            Owner: Pia
 ======
 
 Requirement: "GUI for the measurement with a measurement tab that shows the
@@ -34,6 +34,7 @@ matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from . import config
 from .demo_data import generate_demo_data
 from .imu_processing import load_imu_csv
 from .synchronization import synchronize
@@ -44,8 +45,8 @@ class LugeStartApp:
 
     def __init__(self, window):
         self.window = window
-        self.window.title("Luge Start Measurement")
-        self.window.geometry("1100x800")
+        self.window.title(config.WINDOW_TITLE)
+        self.window.geometry(config.WINDOW_SIZE)
 
         # The measured data (None as long as nothing is loaded)
         self.video = None
