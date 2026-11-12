@@ -13,6 +13,11 @@ Built with the building blocks from lecture notebook "02_Tkinter_GUI.ipynb":
     - ttk.Notebook with a "Measurement" tab       (step 6)
     - filedialog to choose the files              (step 7)
 
+The GUI only works with the data types from models.py
+(ImuData, VideoTrack, SynchronizedMeasurement). All calls into the other
+modules are collected in the section "Data sources" below - that is the only
+place that has to change when the real modules are connected.
+
 Window layout:
     [Open video] [Open IMU CSV] [Load demo data]
     +-- Measurement --------------------------------------------+
@@ -28,6 +33,8 @@ import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+import numpy as np
+
 # Matplotlib must use the Tk backend to be shown inside the window
 import matplotlib
 matplotlib.use("TkAgg")
@@ -35,12 +42,55 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from . import config
-from .demo_data import generate_demo_data
+from .demo_data import make_demo_measurement
 from .imu_processing import load_imu_csv
+from .models import ImuData, SynchronizedMeasurement, VideoTrack
 from .synchronization import synchronize
 from .video_tracking import track_video
 
 
+# =============================================================================
+# Data sources
+# The ONLY place where the GUI calls the other modules. Everything returned
+# from here is one of the types in models.py.
+# =============================================================================
+def load_video(path, progress_callback=None):
+    """Video file -> VideoTrack  (uses track_video from Ines)."""
+    track = track_video(path, progress_callback=progress_callback)
+    t = np.asarray(track["t"], dtype=float)
+    # track_video does not return the frame rate; it is 1 / frame interval
+    fps = 1.0 / np.median(np.diff(t)) if len(t) > 1 else float("nan")
+    return VideoTrack(t=t, x=track["x"], y=track["y"], fps=fps)
+
+
+def load_imu(path):
+    """IMU CSV file -> ImuData  (uses load_imu_csv from Julius)."""
+    imu = load_imu_csv(path)
+    return ImuData(t=imu["t"],
+                   acc=np.column_stack([imu["ax"], imu["ay"], imu["az"]]),
+                   gyro=np.column_stack([imu["gx"], imu["gy"], imu["gz"]]))
+
+
+def synchronize_measurement(video, imu):
+    """VideoTrack + ImuData -> SynchronizedMeasurement  (uses synchronize from Ines)."""
+    video_dict = {"t": video.t, "x": video.x, "y": video.y}
+    imu_dict = {"t": imu.t,
+                "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2],
+                "gx": imu.gyro[:, 0], "gy": imu.gyro[:, 1], "gz": imu.gyro[:, 2]}
+    t_video_event, t_imu_event, _offset = synchronize(video_dict, imu_dict)
+    return SynchronizedMeasurement(video=video, imu=imu,
+                                   t_video_event=float(t_video_event),
+                                   t_imu_event=float(t_imu_event))
+
+
+def load_demo_measurement():
+    """Synthetic SynchronizedMeasurement (see demo_data.py)."""
+    return make_demo_measurement()
+
+
+# =============================================================================
+# Main window
+# =============================================================================
 class LugeStartApp:
 
     def __init__(self, window):
@@ -49,8 +99,9 @@ class LugeStartApp:
         self.window.geometry(config.WINDOW_SIZE)
 
         # The measured data (None as long as nothing is loaded)
-        self.video = None
-        self.imu = None
+        self.video = None          # VideoTrack
+        self.imu = None            # ImuData
+        self.measurement = None    # SynchronizedMeasurement (needs both)
 
         # Status text at the bottom of the window (StringVar, notebook step 4)
         self.status = tk.StringVar(value="Open a video and an IMU CSV file.")
@@ -90,11 +141,13 @@ class LugeStartApp:
             if not path:          # user pressed "Cancel"
                 return
         try:
-            self.video = track_video(path, progress_callback=self.show_progress)
+            self.video = load_video(path, progress_callback=self.show_progress)
         except Exception as error:
-            messagebox.showerror("Video error", str(error))
+            messagebox.showerror("Video error", f"Could not load the video:\n{error}")
+            self.status.set("Video could not be loaded.")
             return
-        self.status.set(f"Video loaded: {os.path.basename(path)}")
+        self.status.set(f"Video loaded: {os.path.basename(path)} "
+                        f"({len(self.video.t)} frames, {self.video.fps:.0f} fps)")
         self.update_measurement()
 
     def open_imu(self, path=None):
@@ -104,23 +157,26 @@ class LugeStartApp:
             if not path:
                 return
         try:
-            self.imu = load_imu_csv(path)
+            self.imu = load_imu(path)
         except Exception as error:
-            messagebox.showerror("IMU error", str(error))
+            messagebox.showerror("IMU error", f"Could not load the IMU file:\n{error}")
+            self.status.set("IMU file could not be loaded.")
             return
-        self.status.set(f"IMU loaded: {os.path.basename(path)}")
+        self.status.set(f"IMU loaded: {os.path.basename(path)} ({len(self.imu.t)} samples)")
         self.update_measurement()
 
     def load_demo(self):
-        """Create synthetic test data (see demo_data.py) and load it."""
-        self.status.set("Creating demo data ...")
-        self.window.update()
-        paths = generate_demo_data("demo_data")
-        self.open_imu(paths["imu"])
-        self.open_video(paths["video"])
+        """Load the synthetic test measurement (see demo_data.py)."""
+        try:
+            measurement = load_demo_measurement()
+        except Exception as error:
+            messagebox.showerror("Demo data error", f"Could not create the demo data:\n{error}")
+            return
+        self.video, self.imu = measurement.video, measurement.imu
+        self.show_measurement(measurement)
 
     def show_progress(self, frame, n_frames):
-        """Called by track_video for every frame -> show the progress."""
+        """Called by the video tracking for every frame -> show the progress."""
         if frame % 10 == 0:
             self.status.set(f"Tracking marker ... frame {frame} / {n_frames}")
             self.window.update()   # redraw the window so that the text is visible
@@ -130,33 +186,47 @@ class LugeStartApp:
     # -------------------------------------------------------------------------
     def update_measurement(self):
         """As soon as video AND IMU are loaded: synchronize and plot."""
-        if self.video is None or self.imu is None:
-            return   # still waiting for the second file
+        if self.video is None:
+            self.status.set(self.status.get() + "  -  Please also open the video: "
+                            "both files are needed for the synchronization.")
+            return
+        if self.imu is None:
+            self.status.set(self.status.get() + "  -  Please also open the IMU CSV: "
+                            "both files are needed for the synchronization.")
+            return
 
         try:
-            t_video_event, t_imu_event, offset = synchronize(self.video, self.imu)
+            measurement = synchronize_measurement(self.video, self.imu)
         except Exception as error:
-            messagebox.showerror("Synchronization error", str(error))
+            messagebox.showerror("Synchronization error",
+                                 f"Could not synchronize video and IMU:\n{error}")
             return
+        self.show_measurement(measurement)
+
+    def show_measurement(self, measurement):
+        """Plot a SynchronizedMeasurement on the common time axis."""
+        self.measurement = measurement
+        t_video = measurement.video_t_sync
+        t_imu = measurement.imu_t_sync
 
         # Remove old plots
         for ax in (self.ax_position, self.ax_acc, self.ax_gyro):
             ax.clear()
 
         # Plot 1: marker position from the camera
-        self.ax_position.plot(self.video["t_sync"], self.video["x"], label="x")
-        self.ax_position.plot(self.video["t_sync"], self.video["y"], label="y")
+        self.ax_position.plot(t_video, measurement.video.x, label="x")
+        self.ax_position.plot(t_video, measurement.video.y, label="y")
         self.ax_position.set_ylabel("position [m]")
         self.ax_position.set_title("Synchronized signals  (t = 0: maximum extension)")
 
         # Plot 2: accelerations from the IMU
-        for key, label in (("ax", "a_x"), ("ay", "a_y"), ("az", "a_z")):
-            self.ax_acc.plot(self.imu["t_sync"], self.imu[key], label=label)
+        for i, label in enumerate(("a_x", "a_y", "a_z")):
+            self.ax_acc.plot(t_imu, measurement.imu.acc[:, i], label=label)
         self.ax_acc.set_ylabel("acceleration [m/s²]")
 
         # Plot 3: angular velocities from the IMU
-        for key, label in (("gx", "ω_x"), ("gy", "ω_y"), ("gz", "ω_z")):
-            self.ax_gyro.plot(self.imu["t_sync"], self.imu[key], label=label)
+        for i, label in enumerate(("ω_x", "ω_y", "ω_z")):
+            self.ax_gyro.plot(t_imu, measurement.imu.gyro[:, i], label=label)
         self.ax_gyro.set_ylabel("angular velocity [rad/s]")
         self.ax_gyro.set_xlabel("synchronized time [s]")
 
@@ -167,11 +237,12 @@ class LugeStartApp:
             ax.legend(loc="upper left", fontsize=8)
 
         # Show only the time range of the video (the IMU recording is longer)
-        self.ax_gyro.set_xlim(self.video["t_sync"][0], self.video["t_sync"][-1])
+        self.ax_gyro.set_xlim(t_video[0], t_video[-1])
         self.canvas.draw()
 
-        self.status.set(f"Max extension: video t = {t_video_event:.3f} s, "
-                        f"IMU t = {t_imu_event:.3f} s  ->  offset = {offset:.3f} s")
+        self.status.set(f"Max extension: video t = {measurement.t_video_event:.3f} s, "
+                        f"IMU t = {measurement.t_imu_event:.3f} s  ->  "
+                        f"offset = {measurement.offset:.3f} s")
 
 
 def run_app():
