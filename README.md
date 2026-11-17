@@ -54,3 +54,31 @@ As long as these formats stay the same, everyone can work independently.
 * Set `IMU_COLUMNS` and `IMU_TIME_TO_SECONDS` to match your CSV file.
 * Set `IMU_FORWARD_AXIS` / `IMU_FORWARD_SIGN` according to how the IMU is mounted.
 * The IMU recording must start with the sled at rest (≥ 0.5 s).
+
+
+## IMU- Thinkabout answers (Julius)
+- Imu is fixed to the lugecenter
+- Orientation, right-hand-rule
+    x-Axis: forward in travel-direktion
+    y-Axis: points to the left
+    z-Axis: points up
+- Expected accleerations and velocities
+    z = +9,81 m/s^2
+    y = +-0
+    x = 0, negative-positive acceleration 
+        ai-guess: +-5-6 m/s^2 during backward-/forward-movement; 
+        8-9 m/s^2, maximum extension-release
+- 6 channels, ax, ay, az, ωx, ωy, ωz
+    ax mot important one!
+# CSV file (Xsens DOT)
+- Sensor: Xsens DOT, recording mode at 60/120 Hz (range ±16 g, ±2000 °/s -> no clipping expected).
+- Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
+  Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
+- Time: SampleTimeFine in µs -> IMU_TIME_TO_SECONDS = 1e-6.
+- Open: gyro unit in the export (°/s or rad/s) and possible metadata lines above the header -> check with the first test export.
+# Drift & Noise
+- low pass filter- Butterworth with around 10-20Hz cutoff
+- use filtfilt
+# How do you detect the maximum extension, and how reliable is it?
+- looking for the 0 (=shift of movment direction) right befor the biggest x-acceleration
+- 
