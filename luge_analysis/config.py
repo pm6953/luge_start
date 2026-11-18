@@ -29,6 +29,26 @@ MARKER_LENGTH_M = 0.15
 # This makes "forward" always positive in the x signal.
 VIDEO_FORWARD_SIGN = +1
 
+# Frame rate that is used ONLY if the video file does not report a valid one.
+VIDEO_FALLBACK_FPS = 60.0
+
+# Short gaps (marker hidden / missed by the detector) up to this length [s] are
+# filled by linear interpolation. Longer gaps stay NaN ("no data").
+VIDEO_MAX_GAP_S = 0.20
+
+# x and y are measured relative to the median of the first N frames with marker.
+VIDEO_ORIGIN_N_FRAMES = 10
+
+# --- maximum extension in the video (event_detection/video.py) ---
+# Moving-average window [s] applied to x before looking for the event.
+VIDEO_EVENT_SMOOTH_S = 0.10
+# A minimum only counts if x is the lowest value within +/- this window [s].
+VIDEO_EVENT_MIN_WINDOW_S = 0.30
+# The extension must be at least this deep [m] compared with the swings around it.
+VIDEO_EVENT_MIN_PROMINENCE_M = 0.02
+# How far back [s] we look for the preceding forward swing.
+VIDEO_EVENT_LOOKBACK_S = 1.5
+
 # -----------------------------------------------------------------------------
 # IMU CSV file
 # Owner: Julius
