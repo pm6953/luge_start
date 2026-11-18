@@ -71,7 +71,7 @@ As long as these formats stay the same, everyone can work independently.
 - 6 channels, ax, ay, az, ωx, ωy, ωz
     ax mot important one!
 # CSV file (Xsens DOT)
-- Sensor: Xsens DOT, recording mode at 60/120 Hz (range ±16 g, ±2000 °/s -> no clipping expected).
+- Sensor: Xsens DOT, recording mode at 60Hz (range ±16 g, ±2000 °/s -> no clipping expected).
 - Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
   Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
 - Time: SampleTimeFine in µs -> IMU_TIME_TO_SECONDS = 1e-6.
