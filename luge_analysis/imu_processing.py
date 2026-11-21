@@ -13,14 +13,30 @@ from pathlib import Path
 # so it works no matter where Python is started from:
 # this file -> .parent = luge_analysis -> .parent = luge_start -> data/imu
 IMU_FOLDER = Path(__file__).resolve().parent.parent / "data" / "imu"
-TEST_FILE = IMU_FOLDER / "xsens_dot_example_luge_start.csv"     # file used for the test at the bottom
+TEST_FILE = IMU_FOLDER / "test_5.csv"     # file used for the test at the bottom
 
 
-def filter_imu_csv(csv_path, cutoff_hz=10, order=4, save=True):
+def read_xsens_csv(csv_path):
+    """Read an Xsens DOT csv: skips the info lines above the header and the first all-zero sample."""
+    # Find the header line (the first line that starts with "PacketCounter"),
+    # so it works no matter how many info lines the file has
+    with open(csv_path, encoding="utf-8") as file:
+        for line_number, line in enumerate(file):
+            if line.startswith("PacketCounter"):
+                header_row = line_number
+                break
+
+    table = pd.read_csv(csv_path, skiprows=header_row)
+
+    # The first sample is all zeros (start-up artifact of the sensor) -> remove it
+    return table.iloc[1:].reset_index(drop=True)
+
+
+def filter_imu_csv(csv_path, cutoff_hz=5, order=4, save=True):
     """Read an Xsens DOT csv, filter the six channels and (optionally) save <name>_filtered.csv."""
     csv_path = Path(csv_path)
 
-    table = pd.read_csv(csv_path, skiprows=10)  # skips the first 10 lines
+    table = read_xsens_csv(csv_path)
 
     # Cut out the Euler angles; "table" still has all columns, the CSV file is not changed
     table_imu = table.drop(columns=["Euler_X", "Euler_Y", "Euler_Z"])
@@ -30,7 +46,7 @@ def filter_imu_csv(csv_path, cutoff_hz=10, order=4, save=True):
 
     # Sample rate in Hz, calculated from the time axis
     fs = 1 / table_imu["t"].diff().median()
-    nyquist = fs / 2      # cutoff_hz must be below this (30 Hz at 60 Hz sample rate)
+    nyquist = fs / 2                             # cutoff_hz must be below this (30 Hz at 60 Hz sample rate)
 
     # Butterworth filter design
     b, a = butter(order, cutoff_hz / nyquist, btype="low")
@@ -58,7 +74,7 @@ if __name__ == "__main__":
     filtered = filter_imu_csv(TEST_FILE)
 
     # Plotting the original and filtered data for visual comparison
-    raw = pd.read_csv(TEST_FILE, skiprows=10)
+    raw = read_xsens_csv(TEST_FILE)
     t_raw = (raw["SampleTimeFine"] - raw["SampleTimeFine"].iloc[0]) * 1e-6
 
     plt.plot(t_raw, raw["Acc_X"], label="raw", alpha=0.5)
