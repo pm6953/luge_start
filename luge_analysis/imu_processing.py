@@ -8,10 +8,7 @@ from pathlib import Path
 #from . import config
 
 
-# --- Settings ---
-# Folder with the IMU recordings, built from the location of this file (imu_processing.py),
-# so it works no matter where Python is started from:
-# this file -> .parent = luge_analysis -> .parent = luge_start -> data/imu
+
 IMU_FOLDER = Path(__file__).resolve().parent.parent / "data" / "imu"
 TEST_FILE = IMU_FOLDER / "test_5.csv"     # file used for the test at the bottom
 
