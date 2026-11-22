@@ -82,3 +82,18 @@ As long as these formats stay the same, everyone can work independently.
 # How do you detect the maximum extension, and how reliable is it?
 - looking for the 0 (=shift of movment direction) right befor the biggest x-acceleration
 - 
+
+## Video and synchronisation (Ines)
+- Two identical ArUco markers (DICT_6X6_250, ID 42, same size) are glued to the sled, a fixed distance apart,
+  so at least one is visible if the other one is covered. Camera: side view, looking perpendicular at the sled.
+- `track_video` finds all markers with ID 42 in each frame. In frames with both markers it measures the
+  distance between them (left = A, right = B). The sled position is the position of marker A:
+  both visible -> average of A and (B - distance); one visible -> the candidate (p or p - distance)
+  that is closest to the previous position; none -> gap (gaps <= 0.2 s are interpolated).
+- Pixels -> metres: `MARKER_LENGTH_M / median marker side in pixels` (measure the printed marker!).
+- Maximum extension in the video: last pronounced minimum of x before the final pull (`event_detection/video.py`).
+- `synchronize(video, imu)`: t_sync = t - t_event for both, offset = t_imu_event - t_video_event.
+  It also compares the video acceleration with a_x of the IMU (`video["sync_info"]`) and warns if they do not match.
+- Test without real data: `python test_video_markers.py` (two markers, hidden on purpose).
+- Both markers must be visible together for at least a few frames (`VIDEO_MIN_PAIR_FRAMES`), e.g. at the
+  start while the sled is at rest.

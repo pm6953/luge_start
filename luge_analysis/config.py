@@ -29,6 +29,13 @@ MARKER_LENGTH_M = 0.15
 # This makes "forward" always positive in the x signal.
 VIDEO_FORWARD_SIGN = +1
 
+# Two identical markers (same ID, same size) are glued to the sled, a fixed
+# distance apart. If one of them is hidden, the other one is still visible.
+# (The code finds ONE sled position from either one or both of them.)
+# The distance between the two markers is measured automatically from the
+# frames where both are visible. At least this many frames must show both.
+VIDEO_MIN_PAIR_FRAMES = 5
+
 # Frame rate that is used ONLY if the video file does not report a valid one.
 VIDEO_FALLBACK_FPS = 60.0
 
