@@ -91,3 +91,13 @@ IMU_REST_DURATION_S = 0.5
 # -----------------------------------------------------------------------------
 WINDOW_TITLE = "Luge Start Measurement"
 WINDOW_SIZE = "1100x800"   # width x height in pixels
+
+# Folders with the saved recordings (shown in the "Recording" list of the GUI).
+# A video and an IMU file with the same name belong together, e.g.
+#   data/Video_recordings/test_1.mp4  +  data/imu/test_1.csv
+import os as _os
+DATA_FOLDER = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "data")
+VIDEO_FOLDER = _os.path.join(DATA_FOLDER, "Video_recordings")
+IMU_FOLDER = _os.path.join(DATA_FOLDER, "imu")
+# Saved measurements (button "Save measurement"): one folder per measurement
+SAVED_FOLDER = _os.path.join(DATA_FOLDER, "saved")
