@@ -51,6 +51,21 @@ def detect_last_zero(imu):
     return float(t_zero)
 
 
+def forward_velocity(imu):
+    """Forward velocity [m/s] = integral of the forward acceleration over time (trapezoidal rule).
+    The sled is at rest at the beginning, so v = 0 until the end of the rest phase.
+    Integration starts there, so the noise of the resting phase is not summed up (less drift)."""
+    t = np.asarray(imu["t"], dtype=float)
+    ax = forward_acceleration(imu)
+
+    i_start = int(np.argmax(t >= REST_DURATION_S))      # first sample after the rest phase
+
+    v = np.zeros_like(t)
+    dt = np.diff(t[i_start:])
+    v[i_start + 1:] = np.cumsum(0.5 * (ax[i_start + 1:] + ax[i_start:-1]) * dt)
+    return v
+
+
 # Runs only when this file is started directly (not when it is imported) - TEST
 if __name__ == "__main__":
     
@@ -63,6 +78,8 @@ if __name__ == "__main__":
     ax = forward_acceleration(imu)
     print(f"forward movement starts at t = {t_event:.2f} s")
     print(f"last zero crossing before the biggest peak at t = {detect_last_zero(imu):.2f} s")
+    v = forward_velocity(imu)
+    print(f"max forward velocity = {v.max():.2f} m/s at t = {imu['t'][np.argmax(v)]:.2f} s")
 
     # Plot
     plt.plot(imu["t"], ax, label="ax (filtered, offset removed)")
@@ -73,5 +90,15 @@ if __name__ == "__main__":
     plt.xlabel("time [s]")
     plt.ylabel("ax [m/s²]")
     plt.title("IMU event detection")
+    plt.legend()
+
+    # Velocity plot (second window)
+    plt.figure()
+    plt.plot(imu["t"], v, label="forward velocity")
+    plt.axvline(detect_last_zero(imu), color="green", linestyle="--", label="last zero crossing")
+    plt.axvline(t_event, color="red", linestyle="--", label="biggest acceleration")
+    plt.xlabel("time [s]")
+    plt.ylabel("v [m/s]")
+    plt.title("Forward velocity (integrated ax)")
     plt.legend()
     plt.show()
