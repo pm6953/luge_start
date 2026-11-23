@@ -20,18 +20,25 @@ place that has to change when the real modules are connected.
 
 Structure (one class per tab and per plot, so that more can be added later):
     LugeStartApp      main window: buttons, tabs, status line, loaded data
-    MeasurementTab    the "Measurement" tab with three plots
-    SignalPlot        one plot + one checkbox per signal
+    MeasurementTab    the "Measurement" tab with up to four plots
+    AnalysisTab       the "Analysis" tab (empty for now)
+    SignalPlot        one plot + a checkbox for the plot + one checkbox per signal
+
+The plots show ONLY what the other modules deliver:
+    Camera                x, y                 from track_video           (Ines)
+    Forward acceleration  a_forward            from forward_acceleration  (Julius)
+                          + IMU event          from detect_imu_event      (Julius)
+    Acceleration          a_x, a_y, a_z [m/s²] from filter_imu_csv        (Julius)
+    Angular velocity      ω_x, ω_y, ω_z [°/s]  from filter_imu_csv        (Julius)
+Each plot can be switched on / off with the checkbox in its group title
+(Acceleration and Angular velocity are off at the start).
 
 Window layout:
     Recording: [test_1 v] [Load data]              [Open video] [Open IMU CSV]
-    +-- Measurement --------------------------------------------+
-    |  [x] x [x] y | [x] a_x [x] a_y [x] a_z | [x] w_x ...       |
-    |  plot 1: marker position x, y   (camera)                  |
-    |  plot 2: accelerations a_x, a_y, a_z   (IMU)              |
-    |  plot 3: angular velocities w_x, w_y, w_z   (IMU)         |
-    |  all on the synchronized time axis, t = 0 = max extension |
-    +-----------------------------------------------------------+
+    +-- Measurement | Analysis -----------------------------------------+
+    | [x]Camera: x y | [x]Forward: a_forward | [ ]Acc: ... | [ ]ω: ...  |
+    |  only the ticked plots, below each other on one time axis         |
+    +-------------------------------------------------------------------+
     status line
 """
 
@@ -54,8 +61,8 @@ from matplotlib.figure import Figure
 
 from . import config
 from . import storage
-from .analysis import analyze_start, format_value, key_figures
-from .report import MARKER_TEXT_BOX, draw_analysis
+from .event_detection.imu import detect_imu_event, forward_acceleration
+from .report import MARKER_TEXT_BOX
 from .imu_processing import filter_imu_csv
 from .models import ImuData, SynchronizedMeasurement, VideoTrack
 from .synchronization import synchronize
@@ -121,6 +128,15 @@ def synchronize_measurement(video, imu):
     return measurement, [str(w.message) for w in caught]
 
 
+def imu_forward_signal(imu):
+    """
+    ImuData -> (forward acceleration [m/s²], IMU event time [s] on the IMU clock)
+    (uses forward_acceleration and detect_imu_event from Julius).
+    """
+    imu_dict = {"t": imu.t, "ax": imu.acc[:, 0]}
+    return forward_acceleration(imu_dict), detect_imu_event(imu_dict)
+
+
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov")
 PLAYBACK_SPEEDS = (0.1, 0.25, 0.5, 0.75, 1, 1.5, 2)   # choices in the "Speed" list
 
@@ -178,41 +194,50 @@ def recording_label(name, files):
 # =============================================================================
 class SignalPlot:
     """
-    One matplotlib axes that shows several signals over time, plus one
-    checkbox per signal to show / hide it.
+    One matplotlib axes that shows several signals over time, plus
+        - one checkbox in the group title to show / hide the WHOLE plot
+        - one checkbox per signal to show / hide this line
+    self.ax is None while the plot is hidden.
     """
 
-    EVENT_LABEL = "max extension (t = 0)"
-
-    def __init__(self, ax, title, ylabel, signal_names, redraw):
-        self.ax = ax
+    def __init__(self, title, ylabel, signal_names, redraw, toggle_plot, shown=True):
+        self.ax = None                     # set by MeasurementTab._build_axes
         self.title = title                 # also the title of the checkbox group
         self.ylabel = ylabel               # axis label incl. unit
         self.signal_names = signal_names   # e.g. ("a_x", "a_y", "a_z")
         self.redraw = redraw               # function that redraws the canvas
+        self.toggle_plot = toggle_plot     # function called when the plot is shown / hidden
         self.lines = {}                    # signal name -> matplotlib line
+        # True = the whole plot is shown
+        self.shown = tk.BooleanVar(value=shown)
         # One BooleanVar per signal: True = visible. Kept when new data is loaded.
         self.visible = {name: tk.BooleanVar(value=True) for name in signal_names}
 
     def build_checkboxes(self, parent):
         """Create a group of checkboxes inside parent and return it."""
-        group = ttk.LabelFrame(parent, text=self.title)
+        # The title of the group is itself a checkbox: plot on / off
+        title_box = ttk.Checkbutton(parent, text=self.title, variable=self.shown,
+                                    command=self.toggle_plot)
+        group = ttk.LabelFrame(parent, labelwidget=title_box)
         for name in self.signal_names:
             ttk.Checkbutton(group, text=name, variable=self.visible[name],
                             command=self.on_checkbox).pack(side="left", padx=4)
         return group
 
-    def draw(self, t, signals, synchronized, empty_text):
+    def draw(self, t, signals, empty_text, event_time=None, event_label=""):
         """
         Draw the signals.
             t            time axis [s], shape (N,)  (None = no data)
             signals      array of shape (N, number of signals)
-            synchronized True -> mark t = 0 (maximum extension)
             empty_text   text shown when there is no data
+            event_time   time of a detected event [s] -> red dashed line (None = none)
+            event_label  legend text of the event line
         """
-        ax = self.ax
-        ax.clear()
         self.lines = {}
+        ax = self.ax
+        if ax is None:          # plot is hidden
+            return
+        ax.clear()
         ax.set_ylabel(self.ylabel)
         ax.grid(True, alpha=0.3)
 
@@ -223,12 +248,14 @@ class SignalPlot:
 
         for i, name in enumerate(self.signal_names):
             (self.lines[name],) = ax.plot(t, signals[:, i], label=name)
-        if synchronized:
-            ax.axvline(0, color="red", linestyle="--", label=self.EVENT_LABEL)
+        if event_time is not None:
+            ax.axvline(event_time, color="red", linestyle="--", label=event_label)
         self.apply_visibility()
 
     def apply_visibility(self):
         """Show / hide the lines according to the checkboxes, update legend and y range."""
+        if self.ax is None:
+            return
         for name, line in self.lines.items():
             line.set_visible(self.visible[name].get())
 
@@ -252,7 +279,7 @@ class SignalPlot:
 # "Measurement" tab
 # =============================================================================
 class MeasurementTab(ttk.Frame):
-    """Three plots on a common time axis: position, acceleration, angular velocity."""
+    """Two plots on a common time axis: marker position (video), forward acceleration (IMU)."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -293,6 +320,12 @@ class MeasurementTab(ttk.Frame):
         self.cursor_time = 0.0
         self.timeline_start = 0.0
         self.timeline_end = 0.0
+        # The plots start at t = 0 (start of the shown recording), NOT at the
+        # synchronization event. Conversion between the clocks:
+        #   plot time = video.t - video_shift
+        #   plot time = t_sync  - sync_shift   (t_sync: event = 0, used for markers / saving)
+        self.video_shift = 0.0
+        self.sync_shift = 0.0
         self.dragging_cursor = False
         self.frame_label = tk.StringVar(value="No video loaded")
         ttk.Label(self.video_panel, textvariable=self.frame_label).pack(fill="x")
@@ -333,23 +366,24 @@ class MeasurementTab(ttk.Frame):
             fill="x", pady=(4, 0))
 
         # ---- figure (notebook step 5) ------------------------------------------
-        # 3 plots below each other that share the same time axis (sharex)
+        # The shown plots are below each other and share the time axis (sharex)
         self.figure = Figure(figsize=(6, 4), dpi=100, layout="constrained")
-        ax_position, ax_acc, ax_gyro = self.figure.subplots(3, 1, sharex=True)
-        self.axes = (ax_position, ax_acc, ax_gyro)
+        self.axes = ()
         graph_panel = ttk.Frame(content)
         graph_panel.grid(row=0, column=1, sticky="nsew")
         self.canvas = FigureCanvasTkAgg(self.figure, master=graph_panel)
 
         redraw = self.canvas.draw_idle
-        self.position_plot = SignalPlot(ax_position, "Camera", "position [m]",
-                                        ("x", "y"), redraw)
-        self.acc_plot = SignalPlot(ax_acc, "Acceleration (IMU)", "acceleration [m/s²]",
-                                   ("a_x", "a_y", "a_z"), redraw)
-        self.gyro_plot = SignalPlot(ax_gyro, "Angular velocity (IMU)",
-                                    "angular velocity [rad/s]",
-                                    ("ω_x", "ω_y", "ω_z"), redraw)
-        self.plots = (self.position_plot, self.acc_plot, self.gyro_plot)
+        toggle = self.on_plot_toggled
+        self.position_plot = SignalPlot("Camera", "position [m]", ("x", "y"), redraw, toggle)
+        self.forward_plot = SignalPlot("Forward acceleration (IMU)", "acceleration [m/s²]",
+                                       ("a_forward",), redraw, toggle)
+        self.acc_plot = SignalPlot("Acceleration (IMU)", "acceleration [m/s²]",
+                                   ("a_x", "a_y", "a_z"), redraw, toggle, shown=False)
+        self.gyro_plot = SignalPlot("Angular velocity (IMU)", "angular velocity [°/s]",
+                                    ("ω_x", "ω_y", "ω_z"), redraw, toggle, shown=False)
+        self.plots = (self.position_plot, self.forward_plot, self.acc_plot, self.gyro_plot)
+        self.last_data = (None, None, None)    # (video, imu, measurement) of the last show()
 
         # ---- checkboxes above the plots ----------------------------------------
         controls = ttk.Frame(graph_panel)
@@ -358,11 +392,37 @@ class MeasurementTab(ttk.Frame):
             plot.build_checkboxes(controls).pack(side="left", padx=(0, 10))
 
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
+        self._build_axes()
         self.canvas.mpl_connect("button_press_event", self._on_graph_press)
         self.canvas.mpl_connect("motion_notify_event", self._on_graph_motion)
         self.canvas.mpl_connect("button_release_event", self._on_graph_release)
         self.canvas.mpl_connect("draw_event", self._on_plots_drawn)
         self.show(video=None, imu=None, measurement=None)
+
+    def _build_axes(self):
+        """Create one axes per shown plot (below each other, common time axis)."""
+        self.figure.clear()
+        shown = [plot for plot in self.plots if plot.shown.get()]
+        for plot in self.plots:
+            plot.ax = None
+            plot.lines = {}
+        if not shown:
+            # Nothing selected: one empty axes, so title, cursor and markers still work
+            ax = self.figure.add_subplot(1, 1, 1)
+            ax.text(0.5, 0.5, "No plot selected - tick a plot above",
+                    transform=ax.transAxes, ha="center", va="center", color="gray")
+            ax.set_yticks([])
+            self.axes = (ax,)
+            return
+        axes = self.figure.subplots(len(shown), 1, sharex=True, squeeze=False)[:, 0]
+        for plot, ax in zip(shown, axes):
+            plot.ax = ax
+        self.axes = tuple(axes)
+
+    def on_plot_toggled(self):
+        """A plot was switched on / off: new layout, draw the same data again."""
+        self._build_axes()
+        self.show(*self.last_data)
 
     def _show_video_placeholder(self, text):
         self.last_frame = None
@@ -444,10 +504,7 @@ class MeasurementTab(ttk.Frame):
             f"Frame {frame_index + 1} / {self.frame_count}  "
             f"({frame_index / self.video_fps:.2f} s)")
         if self.current_video is not None and frame_index < len(self.current_video.t):
-            cursor_time = self.current_video.t[frame_index]
-            if self.current_measurement is not None:
-                cursor_time -= self.current_measurement.t_video_event
-            self._set_cursor_position(cursor_time)
+            self._set_cursor_position(self.current_video.t[frame_index] - self.video_shift)
 
     def seek(self, value):
         """Pause playback and seek to the frame selected by the user."""
@@ -553,9 +610,7 @@ class MeasurementTab(ttk.Frame):
         if self.video_capture is None or self.current_video is None or not len(self.current_video.t):
             self._set_cursor_position(time_value)
             return
-        video_time = time_value
-        if self.current_measurement is not None:
-            video_time += self.current_measurement.t_video_event
+        video_time = time_value + self.video_shift
         frame_index = int(np.searchsorted(self.current_video.t, video_time))
         frame_index = min(frame_index, len(self.current_video.t) - 1)
         if frame_index > 0 and abs(self.current_video.t[frame_index - 1] - video_time) < abs(
@@ -581,53 +636,78 @@ class MeasurementTab(ttk.Frame):
     def show(self, video, imu, measurement):
         """
         Draw the loaded data.
-            measurement  SynchronizedMeasurement -> common time axis, t = 0 marked
+            measurement  SynchronizedMeasurement -> common time axis, sync event marked
             otherwise    the single loaded VideoTrack / ImuData on its own clock
         """
+        # ---- plot time: every plot starts at t = 0 ------------------------------
+        # synchronized: t = 0 is the start of the range where BOTH devices
+        #               recorded; the event (t_sync = 0) is only the reference
+        #               for the synchronization and is shown as a red line
+        # otherwise:    t = 0 is the first sample of each device
         if measurement is not None:
             video, imu = measurement.video, measurement.imu
-            t_video, t_imu = measurement.video_t_sync, measurement.imu_t_sync
             synchronized = True
+            self.sync_shift = float(max(measurement.video_t_sync[0], measurement.imu_t_sync[0]))
+            self.video_shift = measurement.t_video_event + self.sync_shift
+            imu_shift = measurement.t_imu_event + self.sync_shift
         else:
-            t_video = video.t if video is not None else None
-            t_imu = imu.t if imu is not None else None
             synchronized = False
+            self.sync_shift = 0.0
+            self.video_shift = float(video.t[0]) if video is not None and len(video.t) else 0.0
+            imu_shift = float(imu.t[0]) if imu is not None and len(imu.t) else 0.0
+        t_video = video.t - self.video_shift if video is not None else None
+        t_imu = imu.t - imu_shift if imu is not None else None
         self.current_video = video
         self.current_measurement = measurement
+        self.last_data = (video, imu, measurement)
 
+        # ---- plot 1: x, y from the video tracking -------------------------------
         position = np.column_stack([video.x, video.y]) if video is not None else None
-        self.position_plot.draw(t_video, position, synchronized, "No video loaded")
-        self.acc_plot.draw(t_imu, imu.acc if imu is not None else None,
-                           synchronized, "No IMU data loaded")
-        self.gyro_plot.draw(t_imu, imu.gyro if imu is not None else None,
-                            synchronized, "No IMU data loaded")
+        self.position_plot.draw(
+            t_video, position, "No video loaded",
+            event_time=-self.sync_shift if synchronized else None,
+            event_label=f"sync event (t = {-self.sync_shift:.2f} s)")
+
+        # ---- plot 2: forward acceleration + IMU event ----------------------------
+        a_forward = imu_event = event_line = None
+        if imu is not None:
+            a_forward, imu_event = imu_forward_signal(imu)     # imu_event on the IMU clock
+            event_line = imu_event - imu_shift
+        self.forward_plot.draw(
+            t_imu, a_forward[:, None] if a_forward is not None else None,
+            "No IMU data loaded", event_time=event_line,
+            event_label=f"IMU event (IMU clock {imu_event:.2f} s)" if imu_event is not None else "")
+
+        # ---- plot 3 + 4: a_x, a_y, a_z and ω_x, ω_y, ω_z (filtered IMU data) ------
+        self.acc_plot.draw(t_imu, imu.acc if imu is not None else None, "No IMU data loaded")
+        self.gyro_plot.draw(t_imu, imu.gyro if imu is not None else None, "No IMU data loaded")
 
         # ---- title, time axis label and time range ---------------------------
-        top_ax, bottom_ax = self.position_plot.ax, self.gyro_plot.ax
+        top_ax, bottom_ax = self.axes[0], self.axes[-1]
         if synchronized:
-            top_ax.set_title("Synchronized signals  (t = 0: maximum extension)")
+            top_ax.set_title("Synchronized signals  (red line: sync event)")
             bottom_ax.set_xlabel("synchronized time [s]")
-            # Only the time range in which BOTH devices recorded
-            start = max(t_video[0], t_imu[0])
+            # Only the time range in which BOTH devices recorded (starts at 0)
+            start = 0.0
             end = min(t_video[-1], t_imu[-1])
             if start < end:
                 bottom_ax.set_xlim(start, end)
         elif video is not None and imu is not None:
             top_ax.set_title("Not synchronized - each signal on its own clock")
-            bottom_ax.set_xlabel("time on the own clock of each device [s]")
-            start = min(t_video[0], t_imu[0])
+            bottom_ax.set_xlabel("time since the start of each device [s]")
+            start = 0.0
             end = max(t_video[-1], t_imu[-1])
             bottom_ax.set_xlim(start, end)
         elif video is not None:
             top_ax.set_title("Not synchronized - open the IMU CSV too")
-            bottom_ax.set_xlabel("time on the video clock [s]")
-            start, end = t_video[0], t_video[-1]
-            bottom_ax.set_xlim(t_video[0], t_video[-1])
+            bottom_ax.set_xlabel("time since the start of the video [s]")
+            start, end = 0.0, t_video[-1]
+            bottom_ax.set_xlim(start, end)
         elif imu is not None:
             top_ax.set_title("Not synchronized - open the video too")
-            bottom_ax.set_xlabel("time on the IMU clock [s]")
-            start, end = t_imu[0], t_imu[-1]
-            bottom_ax.set_xlim(t_imu[0], t_imu[-1])
+            bottom_ax.set_xlabel("time since the start of the IMU recording [s]")
+            start, end = 0.0, t_imu[-1]
+            bottom_ax.set_xlim(start, end)
         else:
             top_ax.set_title("Choose a recording and press 'Load data'")
             bottom_ax.set_xlabel("time [s]")
@@ -642,9 +722,7 @@ class MeasurementTab(ttk.Frame):
         ]
         self.plot_background = None    # old picture is outdated -> wait for the next draw
         if video is not None and self.video_capture is not None and len(video.t):
-            cursor_time = video.t[min(self.current_frame, len(video.t) - 1)]
-            if measurement is not None:
-                cursor_time -= measurement.t_video_event
+            cursor_time = video.t[min(self.current_frame, len(video.t) - 1)] - self.video_shift
         elif self.timeline_start <= self.cursor_time <= self.timeline_end:
             cursor_time = self.cursor_time
         else:
@@ -652,6 +730,7 @@ class MeasurementTab(ttk.Frame):
         self._set_cursor_position(cursor_time)
 
         self.marker_artists = []          # ax.clear() has removed the old ones
+        self._fill_marker_list()          # sync_shift may have changed
         self._draw_markers()
         self.canvas.draw_idle()
 
@@ -674,7 +753,8 @@ class MeasurementTab(ttk.Frame):
             initialvalue="1st push", parent=self)
         if not label:             # cancelled or empty
             return
-        self.markers.append({"t_sync": round(self.cursor_time, 4), "label": label.strip()})
+        self.markers.append({"t_sync": round(self.cursor_time + self.sync_shift, 4),
+                             "label": label.strip()})
         self.markers.sort(key=lambda m: m["t_sync"])
         self._markers_changed()
 
@@ -691,12 +771,16 @@ class MeasurementTab(ttk.Frame):
         selection = self.marker_list.curselection()
         if selection:
             self.stop()
-            self._seek_video_to_cursor(self.markers[selection[0]]["t_sync"])
+            self._seek_video_to_cursor(self.markers[selection[0]]["t_sync"] - self.sync_shift)
 
-    def _markers_changed(self, notify=True):
+    def _fill_marker_list(self):
+        """Marker list with the times on the plot axis (not t_sync)."""
         self.marker_list.delete(0, "end")
         for m in self.markers:
-            self.marker_list.insert("end", f"{m['t_sync']:+.2f} s   {m['label']}")
+            self.marker_list.insert("end", f"{m['t_sync'] - self.sync_shift:.2f} s   {m['label']}")
+
+    def _markers_changed(self, notify=True):
+        self._fill_marker_list()
         self._draw_markers()
         self.canvas.draw_idle()
         if notify and self.on_markers_changed is not None:
@@ -713,11 +797,12 @@ class MeasurementTab(ttk.Frame):
         if self.current_measurement is None:
             return
         for m in self.markers:
+            t_plot = m["t_sync"] - self.sync_shift
             for ax in self.axes:
                 self.marker_artists.append(
-                    ax.axvline(m["t_sync"], color="purple", linestyle=":", linewidth=1.5))
+                    ax.axvline(t_plot, color="purple", linestyle=":", linewidth=1.5))
             self.marker_artists.append(self.axes[0].text(
-                m["t_sync"], 0.98, " " + m["label"], transform=self.axes[0].get_xaxis_transform(),
+                t_plot, 0.98, " " + m["label"], transform=self.axes[0].get_xaxis_transform(),
                 rotation=90, va="top", ha="right", fontsize=8, color="purple",
                 zorder=10, bbox=MARKER_TEXT_BOX))
 
@@ -726,65 +811,10 @@ class MeasurementTab(ttk.Frame):
 # "Analysis" tab
 # =============================================================================
 class AnalysisTab(ttk.Frame):
-    """Velocity of the start over time + a few key figures (see analysis.py)."""
+    """Placeholder: the tab exists, the content follows later."""
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.columnconfigure(0, weight=3)
-        self.columnconfigure(1, weight=7)
-        self.rowconfigure(0, weight=1)
-
-        # ---- table -------------------------------------------------------------
-        left = ttk.Frame(self, padding=(0, 6, 8, 0))
-        left.grid(row=0, column=0, sticky="nsew")
-        self.table = ttk.Treeview(left, columns=("value", "unit", "source"), height=10)
-        self.table.heading("#0", text="Quantity", anchor="w")
-        self.table.heading("value", text="Value", anchor="w")
-        self.table.heading("unit", text="Unit", anchor="w")
-        self.table.heading("source", text="Source", anchor="w")
-        self.table.column("#0", width=200, stretch=True)
-        self.table.column("value", width=120, stretch=False)
-        self.table.column("unit", width=45, stretch=False)
-        self.table.column("source", width=55, stretch=False)
-        self.table.pack(fill="x")
-        self.note = tk.StringVar()
-        ttk.Label(left, textvariable=self.note, wraplength=380, justify="left",
-                  foreground="gray").pack(fill="x", pady=(8, 0))
-
-        # ---- plots: velocity (large), position, acceleration -------------------
-        self.figure = Figure(figsize=(6, 5), dpi=100, layout="constrained")
-        self.ax_vel, self.ax_pos, self.ax_acc = self.figure.subplots(
-            3, 1, sharex=True, gridspec_kw={"height_ratios": [2.2, 1, 1]})
-        self.canvas = FigureCanvasTkAgg(self.figure, master=self)
-        self.canvas.get_tk_widget().grid(row=0, column=1, sticky="nsew")
-        self.show(None)
-
-    def show(self, measurement, markers=()):
-        """Analyse the synchronized measurement and show the results (+ markers)."""
-        self.table.delete(*self.table.get_children())
-        for ax in (self.ax_vel, self.ax_pos, self.ax_acc):
-            ax.clear()
-            ax.grid(True, alpha=0.3)
-
-        if measurement is None:
-            self.note.set("")
-            self.ax_vel.set_title("Load a recording with video AND IMU for the analysis")
-            self.canvas.draw_idle()
-            return
-
-        r = analyze_start(measurement)
-        for quantity, value, unit, source in key_figures(r):
-            self.table.insert("", "end", text=quantity,
-                              values=(format_value(value, unit), unit, source))
-        self.note.set(
-            "t = 0 = maximum extension (rearmost point). x = 0 = start position of the "
-            "sled at the beginning of the video. "
-            "Velocity (video) = derivative of the marker position x. "
-            "Velocity (IMU) = acceleration integrated from t = 0 with v = 0, only for "
-            "comparison (right only if t = 0 is really the rearmost point). "
-            "'–' = no data, e.g. marker not visible at that moment.")
-        draw_analysis(self.ax_vel, self.ax_pos, self.ax_acc, r, markers)
-        self.canvas.draw_idle()
 
 
 # =============================================================================
@@ -833,7 +863,6 @@ class LugeStartApp:
         notebook = ttk.Notebook(window)
         notebook.pack(fill="both", expand=True, padx=10)
         self.measurement_tab = MeasurementTab(notebook)
-        self.measurement_tab.on_markers_changed = self.refresh_analysis
         notebook.add(self.measurement_tab, text="Measurement")
         self.analysis_tab = AnalysisTab(notebook)
         notebook.add(self.analysis_tab, text="Analysis")
@@ -1028,7 +1057,6 @@ class LugeStartApp:
         except Exception as error:
             messagebox.showerror("Plot error", f"Could not show the data:\n{error}")
             return
-        self.refresh_analysis()
         m = self.measurement
         if m is not None:
             text = (f"Max extension: video t = {m.t_video_event:.3f} s, "
@@ -1039,15 +1067,6 @@ class LugeStartApp:
         elif self.sync_error is not None:
             self.status.set(f"Not synchronized ({self.sync_error}) - "
                             "video and IMU are shown on their own clocks.")
-
-
-    def refresh_analysis(self):
-        """Redraw the analysis tab (also called when markers are added / deleted)."""
-        try:
-            self.analysis_tab.show(self.measurement, self.measurement_tab.markers)
-        except Exception as error:
-            self.analysis_tab.show(None)
-            messagebox.showerror("Analysis error", f"Could not analyse the start:\n{error}")
 
 
 def run_app():
