@@ -23,6 +23,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
 from .analysis import PLOT_RANGE_S, analyze_start, format_value, key_figures
+from .synchronization import movement_time_range
 
 A4_LANDSCAPE = (11.69, 8.27)     # inch
 MAX_FRAMES = 6                   # video frames on page 4
@@ -115,7 +116,7 @@ def draw_signals(ax_pos, ax_acc, ax_gyro, measurement, markers=()):
         ax.legend(loc="upper left", fontsize=8)
     ax_pos.set_title("Synchronized signals  (t = 0: maximum extension)")
     ax_gyro.set_xlabel("synchronized time [s]")
-    start, end = max(t_v[0], t_i[0]), min(t_v[-1], t_i[-1])
+    start, end = movement_time_range(t_v, video.x, t_i)      # only the interesting part
     if start < end:
         ax_gyro.set_xlim(start, end)
 

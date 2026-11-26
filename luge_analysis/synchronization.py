@@ -44,6 +44,7 @@ import warnings
 
 import numpy as np
 
+from . import config
 from .event_detection import detect_imu_event, detect_video_event
 from .event_detection.imu import forward_velocity
 
@@ -253,6 +254,36 @@ def common_time_range(video, imu):
     end = min(t_video[-1], t_imu[-1])
     if end <= start:
         raise ValueError("Video and IMU have no common time range after the synchronization.")
+    return float(start), float(end)
+
+
+def movement_time_range(video_t_sync, x, imu_t_sync):
+    """(t_start, t_end) on the synchronized axis with only the INTERESTING part of the recording.
+
+    Before the start the sled often stands still for a long time, and after it has left the
+    picture the video has no position any more. Shown is only:
+        from  config.PLOT_MARGIN_BEFORE_S  before the sled starts to move
+              (|x| > config.VIDEO_MOVEMENT_THRESHOLD_M for the first time)
+        to    config.PLOT_MARGIN_AFTER_S   after the last frame with a sled position,
+    and always only where BOTH devices recorded.
+    """
+    video_t_sync = np.asarray(video_t_sync, dtype=float)
+    imu_t_sync = np.asarray(imu_t_sync, dtype=float)
+    x = np.asarray(x, dtype=float)
+    both_start = max(video_t_sync[0], imu_t_sync[0])
+    both_end = min(video_t_sync[-1], imu_t_sync[-1])
+
+    valid = ~np.isnan(x)
+    if not valid.any():
+        return float(both_start), float(both_end)
+    moving = valid & (np.abs(x) > config.VIDEO_MOVEMENT_THRESHOLD_M)
+    t_move = video_t_sync[moving][0] if moving.any() else video_t_sync[valid][0]
+    t_last = video_t_sync[valid][-1]
+
+    start = max(both_start, t_move - config.PLOT_MARGIN_BEFORE_S)
+    end = min(both_end, t_last + config.PLOT_MARGIN_AFTER_S)
+    if end <= start:
+        return float(both_start), float(both_end)
     return float(start), float(end)
 
 

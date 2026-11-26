@@ -65,7 +65,7 @@ from .event_detection.imu import detect_imu_event, forward_acceleration
 from .report import MARKER_TEXT_BOX
 from .imu_processing import filter_imu_csv
 from .models import ImuData, SynchronizedMeasurement, VideoTrack
-from .synchronization import synchronize
+from .synchronization import movement_time_range, synchronize
 from .video_tracking import track_video
 
 
@@ -506,6 +506,21 @@ class MeasurementTab(ttk.Frame):
         if self.current_video is not None and frame_index < len(self.current_video.t):
             self._set_cursor_position(self.current_video.t[frame_index] - self.video_shift)
 
+    def _frame_range(self):
+        """(first, last) frame index of the video inside the shown time range of the plots.
+
+        Before the start and after the sled has left the picture nothing interesting happens,
+        so Play and the slider only use the frames of the shown range (synchronized view).
+        """
+        if self.current_video is None or not len(self.current_video.t) or self.frame_count == 0:
+            return 0, max(0, self.frame_count - 1)
+        t_plot = self.current_video.t - self.video_shift
+        first = int(np.searchsorted(t_plot, self.timeline_start - 1e-9))
+        last = int(np.searchsorted(t_plot, self.timeline_end + 1e-9)) - 1
+        first = min(max(0, first), self.frame_count - 1)
+        last = min(max(first, last), self.frame_count - 1)
+        return first, last
+
     def seek(self, value):
         """Pause playback and seek to the frame selected by the user."""
         if self.video_capture is not None and not self.updating_seek:
@@ -517,8 +532,9 @@ class MeasurementTab(ttk.Frame):
         if self.playing or self.timeline_end <= self.timeline_start:
             return
         if self.video_capture is not None and self.frame_count:
-            if self.current_frame >= self.frame_count - 1:
-                self.show_frame(0)
+            first, last = self._frame_range()
+            if not first <= self.current_frame < last:       # outside or at the end: from the start
+                self.show_frame(first)
         elif self.cursor_time >= self.timeline_end:
             self._set_cursor_position(self.timeline_start)
         self.playing = True
@@ -544,7 +560,8 @@ class MeasurementTab(ttk.Frame):
         if self.video_capture is not None and self.frame_count:
             elapsed = time.perf_counter() - self.play_start_wall
             target = self.play_start_frame + int(elapsed * self.video_fps * self.speed)
-            target = min(target, self.frame_count - 1)
+            last = self._frame_range()[1]
+            target = min(target, last)
             if target > self.current_frame:
                 for _ in range(target - self.current_frame - 1):   # skip frames if late
                     self.video_capture.grab()
@@ -553,7 +570,7 @@ class MeasurementTab(ttk.Frame):
                     self.stop()
                     return
                 self.show_frame(target, frame)
-            if self.current_frame >= self.frame_count - 1:
+            if self.current_frame >= last:                     # end of the shown range
                 self.stop()
                 return
             # wait until the next frame is due
@@ -647,7 +664,10 @@ class MeasurementTab(ttk.Frame):
         if measurement is not None:
             video, imu = measurement.video, measurement.imu
             synchronized = True
-            self.sync_shift = float(max(measurement.video_t_sync[0], measurement.imu_t_sync[0]))
+            # plot time 0 = start of the interesting part (shortly before the sled moves)
+            shown_start, shown_end = movement_time_range(measurement.video_t_sync, video.x,
+                                                         measurement.imu_t_sync)
+            self.sync_shift = shown_start
             self.video_shift = measurement.t_video_event + self.sync_shift
             imu_shift = measurement.t_imu_event + self.sync_shift
         else:
@@ -689,9 +709,9 @@ class MeasurementTab(ttk.Frame):
         if synchronized:
             top_ax.set_title("Synchronized signals  (red line: sync event)")
             bottom_ax.set_xlabel("synchronized time [s]")
-            # Only the time range in which BOTH devices recorded (starts at 0)
+            # Only the interesting part, where BOTH devices recorded (starts at 0)
             start = 0.0
-            end = min(t_video[-1], t_imu[-1])
+            end = shown_end - self.sync_shift
             if start < end:
                 bottom_ax.set_xlim(start, end)
         elif video is not None and imu is not None:
@@ -723,13 +743,21 @@ class MeasurementTab(ttk.Frame):
             for ax in self.axes
         ]
         self.plot_background = None    # old picture is outdated -> wait for the next draw
-        if video is not None and self.video_capture is not None and len(video.t):
-            cursor_time = video.t[min(self.current_frame, len(video.t) - 1)] - self.video_shift
-        elif self.timeline_start <= self.cursor_time <= self.timeline_end:
-            cursor_time = self.cursor_time
+        if video is not None and self.video_capture is not None and len(video.t) and self.frame_count:
+            # the slider only covers the shown range; outside it -> go to its first frame
+            first, last = self._frame_range()
+            self.seek_scale.configure(from_=first, to=last)
+            if first <= self.current_frame <= last:
+                self._set_cursor_position(video.t[self.current_frame] - self.video_shift)
+            else:
+                self.stop()
+                self.show_frame(first)
         else:
-            cursor_time = self.timeline_start
-        self._set_cursor_position(cursor_time)
+            if self.timeline_start <= self.cursor_time <= self.timeline_end:
+                cursor_time = self.cursor_time
+            else:
+                cursor_time = self.timeline_start
+            self._set_cursor_position(cursor_time)
 
         self.marker_artists = []          # ax.clear() has removed the old ones
         self._fill_marker_list()          # sync_shift may have changed

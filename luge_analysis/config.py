@@ -89,6 +89,15 @@ VIDEO_MAX_GAP_S = 0.20
 # x and y are measured relative to the median of the first N frames with marker.
 VIDEO_ORIGIN_N_FRAMES = 10
 
+# --- shown time range (GUI measurement plots and PDF report) ---
+# The long rest before the start and the time after the sled left the picture are not shown.
+# The sled "starts moving" when it is more than this far [m] from its start position ...
+VIDEO_MOVEMENT_THRESHOLD_M = 0.02
+# ... and the plots start this long [s] before that and end this long [s] after the last
+# frame with a sled position.
+PLOT_MARGIN_BEFORE_S = 1.0
+PLOT_MARGIN_AFTER_S = 1.0
+
 # --- maximum extension in the video (event_detection/video.py) ---
 # Moving-average window [s] applied to x before looking for the event.
 VIDEO_EVENT_SMOOTH_S = 0.10
