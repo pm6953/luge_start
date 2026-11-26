@@ -23,12 +23,12 @@ MARKER_ID = 42
 
 # Real side length of the printed markers (black square) in metres. BOTH markers
 # must have this size. Used to convert pixels into metres. Measure your print with a ruler!
-MARKER_LENGTH_M = 0.15
+MARKER_LENGTH_M = 0.11
 
 # +1 if the sled moves to the RIGHT in the video, -1 if it moves to the LEFT.
 # This makes "forward" always positive in the x signal.
 # If this is wrong, the "maximum extension" is found at the most FORWARD point instead.
-VIDEO_FORWARD_SIGN = -1
+VIDEO_FORWARD_SIGN = +1
 
 # TWO different markers of the SAME size are glued to the sled, a fixed distance
 # apart. If one of them is hidden, the other one still gives the sled position.
@@ -136,7 +136,8 @@ IMU_FORWARD_SIGN = +1
 
 # The IMU recording must start with the sled at rest for this many seconds.
 # The mean acceleration in this period (sensor offset) is subtracted.
-IMU_REST_DURATION_S = 0.5
+# Used everywhere (synchronization, GUI plot, analysis). Record at least this long at rest!
+IMU_REST_DURATION_S = 1.0
 
 # -----------------------------------------------------------------------------
 # GUI

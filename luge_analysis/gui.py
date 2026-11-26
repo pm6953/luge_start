@@ -133,7 +133,7 @@ def imu_forward_signal(imu):
     ImuData -> (forward acceleration [m/s²], IMU event time [s] on the IMU clock)
     (uses forward_acceleration and detect_imu_event from Julius).
     """
-    imu_dict = {"t": imu.t, "ax": imu.acc[:, 0]}
+    imu_dict = {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
     return forward_acceleration(imu_dict), detect_imu_event(imu_dict)
 
 

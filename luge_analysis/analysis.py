@@ -34,6 +34,7 @@ import pandas as pd
 from scipy.integrate import cumulative_trapezoid
 
 from . import config
+from .event_detection.imu import forward_acceleration
 
 VIDEO_SMOOTH_S = 0.10      # moving average on x before differentiating [s]
 IMU_VELOCITY_S = 2.0       # IMU velocity is shown from t = 0 up to this time [s]
@@ -64,13 +65,9 @@ class StartAnalysis:
 
 
 def imu_forward_acceleration(imu):
-    """Forward acceleration [m/s^2] with the offset of the rest phase removed."""
-    axis = "xyz".index(config.IMU_FORWARD_AXIS[-1])
-    a = config.IMU_FORWARD_SIGN * imu.acc[:, axis]
-    rest = imu.t < imu.t[0] + config.IMU_REST_DURATION_S
-    if rest.sum() >= 3:
-        a = a - np.median(a[rest])
-    return a
+    """Forward acceleration [m/s^2] with the offset of the rest phase removed
+    (the same calculation as for the synchronization: forward_acceleration in event_detection/imu.py)."""
+    return forward_acceleration({"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]})
 
 
 def video_velocity(video):
