@@ -80,8 +80,26 @@ As long as these formats stay the same, everyone can work independently.
 - low pass filter- Butterworth with around 10-20Hz cutoff
 - use filtfilt
 # How do you detect the maximum extension, and how reliable is it?
-- looking for the 0 (=shift of movment direction) right befor the biggest x-acceleration
-- 
+- Maximum extension = end of the compression: arms fully stretched forward, sled at its REARMOST position.
+  There the sled stops moving backward and starts moving forward -> velocity v = 0, NOT a = 0.
+- Detection (`detect_imu_event` in `event_detection/imu.py`):
+  1. remove the offset of ax (mean of the rest phase, `IMU_REST_DURATION_S`)
+  2. integrate ax -> forward velocity v (starting after the rest phase)
+  3. start of the final pull = first moment with v >= 90 % of v_max
+  4. event = last change of v from - to + before the pull, if the sled really moved backward before it
+     and forward after it (`IMU_EVENT_MIN_BACK_SPEED_MS` / `IMU_EVENT_MIN_FWD_SPEED_MS`)
+  5. exact time by linear interpolation between the two samples
+- In the ax plot the event lies in the rising POSITIVE part before the ax peak (sled is braked at the back).
+  The zero crossing of ax before the peak is the fastest BACKWARD movement (0.3-1.3 s earlier in our tests),
+  the ax peak itself is during the pull (0.3-1 s later) -> neither of them is the maximum extension.
+- Reliability:
+  - found in all 5 test recordings; `test_video_markers.py` gives an offset error of < 0.01 s on demo data
+  - v comes from integrating ax, so a small offset error makes v drift and shifts the zero crossing.
+    Example: rest phase 0.5 s instead of 1.0 s moves the event in test_6 by 0.24 s.
+    -> the sled must really be at rest at the beginning, and the time to the event should be short
+  - the 5 Hz low-pass filter smooths the curve but, with filtfilt, does not shift it in time
+  - the video minimum of x(t) does not need integration and is the more robust reference;
+    `synchronization.py` compares both signals and warns if they do not match
 
 ## Video and synchronisation (Ines)
 - Two different ArUco markers of the SAME size (`MARKER_LENGTH_M`) are glued to the sled, a fixed distance apart:
