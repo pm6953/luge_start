@@ -16,7 +16,12 @@ IMPORTANT: it must be the SAME moment on both sides. The biggest forward
 acceleration (detect_imu_peak in imu.py) is NOT this moment - it comes later, during
 the pull - and must not be used for the synchronization.
 
-and shift both time axes so that this moment becomes t = 0:
+The IMU event comes from an integrated velocity (drift!) and is only right to about
++/- 0.3 s, so the offset is then refined: the video velocity and the IMU velocity are
+compared in the seconds before the event, and the shift where they match best is used
+(refine_offset). t_imu_event is then t_video_event + this offset.
+
+Finally both time axes are shifted so that this moment becomes t = 0:
 
     t_sync = t - t_event
 
@@ -40,10 +45,18 @@ import warnings
 import numpy as np
 
 from .event_detection import detect_imu_event, detect_video_event
+from .event_detection.imu import forward_velocity
 
 # The video and the IMU recording must overlap at least this long [s] after the
 # synchronization, otherwise the offset is certainly wrong.
 MIN_OVERLAP_S = 1.0
+
+# Fine adjustment (refine_offset): compare the velocities in the last REFINE_WINDOW_S seconds
+# before the video event, search +/- REFINE_SEARCH_S around the offset from the events, and only
+# accept the result if the velocities match with at least this correlation.
+REFINE_WINDOW_S = 6.0
+REFINE_SEARCH_S = 0.5
+REFINE_MIN_CORRELATION = 0.8
 
 
 def _check_signal(signal, name, keys):
@@ -74,7 +87,11 @@ def synchronize(video, imu):
     # ValueError with a readable text if they find nothing
     t_video_event = detect_video_event(video)
     t_imu_event = detect_imu_event(imu)
-    offset = t_imu_event - t_video_event
+
+    # Fine adjustment: the IMU event comes from an integrated (drifting) velocity and can be
+    # off by a few tenths of a second, so the offset is refined by matching the velocities
+    offset, video["sync_refinement"] = refine_offset(video, imu, t_video_event, t_imu_event - t_video_event)
+    t_imu_event = t_video_event + offset
 
     video["t_sync"] = np.asarray(video["t"], dtype=float) - t_video_event
     imu["t_sync"] = np.asarray(imu["t"], dtype=float) - t_imu_event
@@ -90,6 +107,54 @@ def synchronize(video, imu):
     video["sync_info"] = check_synchronization(video, imu)
     video["sync_range"] = common_time_range(video, imu)
     return t_video_event, t_imu_event, offset
+
+
+def refine_offset(video, imu, t_video_event, offset):
+    """Fine adjustment of the offset (IMU clock - video clock) [s].
+
+    The event times give a first offset that is right to about +/- 0.3 s. Here the forward
+    velocity from the video (derivative of x) is compared with the IMU velocity (forward_velocity)
+    in the last REFINE_WINDOW_S seconds before the video event (the rocking), for every shift
+    within +/- REFINE_SEARCH_S of the first offset. The shift where they match best is used.
+    (Over the whole recording this would be ambiguous - the rocking repeats itself - so only
+    a small search range around the first offset is allowed.)
+
+    Returns (offset, info) with info = {"shift": change of the offset [s], "correlation": r}.
+    If the velocities do not match well (r < REFINE_MIN_CORRELATION) the first offset is kept.
+    """
+    t = np.asarray(video["t"], dtype=float)
+    x_raw = np.asarray(video["x"], dtype=float)
+    valid = ~np.isnan(x_raw)
+    info = {"shift": 0.0, "correlation": np.nan}
+    if valid.sum() < 10:
+        return offset, info
+
+    fps = 1.0 / np.median(np.diff(t))
+    x = np.interp(t, t[valid], x_raw[valid])
+    v_video = np.gradient(_moving_average(x, max(1, int(round(0.1 * fps)) | 1)), t)
+
+    use = valid & (t >= t_video_event - REFINE_WINDOW_S) & (t <= t_video_event + 0.3)
+    if use.sum() < 2 * fps or v_video[use].std() == 0:
+        return offset, info
+
+    t_imu = np.asarray(imu["t"], dtype=float)
+    v_imu = forward_velocity(imu)
+    best = (-np.inf, offset)
+    step = min(1.0 / fps, np.median(np.diff(t_imu)))
+    for candidate in np.arange(offset - REFINE_SEARCH_S, offset + REFINE_SEARCH_S + step / 2, step):
+        v = np.interp(t[use] + candidate, t_imu, v_imu, left=np.nan, right=np.nan)
+        if np.isnan(v).any() or v.std() == 0:
+            continue
+        r = float(np.corrcoef(v, v_video[use])[0, 1])
+        if r > best[0]:
+            best = (r, float(candidate))
+
+    if not np.isfinite(best[0]) or best[0] < REFINE_MIN_CORRELATION:
+        warnings.warn("Fine adjustment of the synchronization not possible: video and IMU velocity "
+                      f"do not match well (correlation {best[0]:.2f}). The event times are used as they are.")
+        info["correlation"] = best[0] if np.isfinite(best[0]) else np.nan
+        return offset, info
+    return best[1], {"shift": best[1] - offset, "correlation": best[0]}
 
 
 def _moving_average(a, window):

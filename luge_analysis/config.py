@@ -108,6 +108,11 @@ IMU_EVENT_MIN_BACK_SPEED_MS = 0.15
 IMU_EVENT_MIN_FWD_SPEED_MS = 0.15
 # How far [s] before / after the zero crossing these speeds are searched.
 IMU_EVENT_WINDOW_S = 1.5
+# The final pull = the biggest forward acceleration, after smoothing over this window [s].
+IMU_PULL_SMOOTH_S = 0.10
+# The integrated velocity drifts (offset errors, tilt). Everything slower than this frequency [Hz]
+# is removed from the velocity. Lower = less filtering (but more drift). The rocking is ~0.2 Hz.
+IMU_VELOCITY_HIGHPASS_HZ = 0.05
 
 # -----------------------------------------------------------------------------
 # IMU CSV file

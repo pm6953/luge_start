@@ -672,6 +672,8 @@ class MeasurementTab(ttk.Frame):
         a_forward = imu_event = event_line = None
         if imu is not None:
             a_forward, imu_event = imu_forward_signal(imu)     # imu_event on the IMU clock
+            if measurement is not None:
+                imu_event = measurement.t_imu_event            # the event after the fine adjustment
             event_line = imu_event - imu_shift
         self.forward_plot.draw(
             t_imu, a_forward[:, None] if a_forward is not None else None,

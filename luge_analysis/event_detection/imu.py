@@ -6,6 +6,7 @@
 #   python -m luge_analysis.event_detection.imu
 
 import numpy as np
+from scipy.signal import butter, filtfilt
 
 from .. import config
 
@@ -39,18 +40,39 @@ def detect_imu_peak(imu):
 
 
 def forward_velocity(imu):
-    """Forward velocity [m/s] = integral of the forward acceleration over time (trapezoidal rule).
-    The sled is at rest at the beginning, so v = 0 until the end of the rest phase.
-    Integration starts there, so the noise of the resting phase is not summed up (less drift)."""
+    """Forward velocity [m/s] = integral of the forward acceleration over time (trapezoidal rule),
+    WITHOUT the slow drift.
+
+    Integrating an acceleration sums up every small error: a tiny offset, or gravity leaking into
+    the forward axis when the sled tilts, gives a velocity that keeps growing (up to 1-2 m/s
+    in the recordings test_7 - test_9). The rocking and the pull are much faster than this drift,
+    so a high-pass filter (config.IMU_VELOCITY_HIGHPASS_HZ) removes the drift and keeps the movement.
+    """
+    return _remove_drift(_integrate(imu), imu["t"])
+
+
+def _integrate(imu):
+    """Plain integral of the forward acceleration (still with drift)."""
     t = np.asarray(imu["t"], dtype=float)
     a = forward_acceleration(imu)
-
-    i_start = int(np.argmax(~_rest_phase(t)))           # first sample after the rest phase
-
     v = np.zeros_like(t)
-    dt = np.diff(t[i_start:])
-    v[i_start + 1:] = np.cumsum(0.5 * (a[i_start + 1:] + a[i_start:-1]) * dt)
+    v[1:] = np.cumsum(0.5 * (a[1:] + a[:-1]) * np.diff(t))
     return v
+
+
+def _remove_drift(v, t, mirror_end=False):
+    """High-pass filter (config.IMU_VELOCITY_HIGHPASS_HZ, forward and backward = no time shift).
+
+    mirror_end=True: the signal is continued at both ends with its mirror image (instead of the
+    default point-mirrored continuation). Use it when the signal is cut off in the middle of a
+    movement, so that the filter does not continue the movement and distort the end.
+    """
+    t = np.asarray(t, dtype=float)
+    fs = 1.0 / np.median(np.diff(t))
+    b, a_coef = butter(2, config.IMU_VELOCITY_HIGHPASS_HZ / (fs / 2), btype="high")
+    if mirror_end:
+        return filtfilt(b, a_coef, v, padtype="even", padlen=min(len(v) - 1, int(10 * fs)))
+    return filtfilt(b, a_coef, v)
 
 
 def detect_imu_event(imu):
@@ -59,12 +81,13 @@ def detect_imu_event(imu):
     This is the event for the synchronization with the video: there the video signal x(t) has its
     minimum. At the rearmost position the sled stops moving backward and starts moving forward,
     so the forward VELOCITY (forward_velocity) changes from negative to positive:
-      1. the final pull starts when the velocity reaches 90 % of its maximum,
-      2. the event is the LAST moment before that where the velocity goes from - to +,
+      1. the final pull = the biggest forward acceleration (smoothed over IMU_PULL_SMOOTH_S);
+         this does not need any integration, so it is not affected by drift,
+      2. the event is the LAST moment before the pull where the velocity goes from - to +,
          but only if the sled really moved backward before it and forward after it
          (not just noise around zero),
       3. the exact time is found by linear interpolation between the two samples.
-    The biggest forward acceleration (detect_imu_peak) is NOT this moment - it comes later.
+    The biggest forward acceleration itself (detect_imu_peak) is NOT this moment - it comes later.
     (The zero crossing of the ACCELERATION is not this moment either: there the sled moves
     backward fastest, which is earlier than the rearmost position.)
 
@@ -79,17 +102,23 @@ def detect_imu_event(imu):
         raise ValueError(f"IMU: the recording must start with the sled at rest for "
                          f"{config.IMU_REST_DURATION_S} s (IMU_REST_DURATION_S in config.py).")
 
-    v = forward_velocity(imu)
     i_start = int(np.argmax(~rest))                     # first sample after the rest phase
+    dt = np.median(np.diff(t))
 
-    # The pull must be much faster than the backward swings. If the sled seems to move backward
-    # faster than forward, the sensor axis is probably the wrong way round.
-    if v.max() <= 0 or -v.min() > v.max():
-        raise ValueError("IMU: the sled moves backward faster than it moves forward - is the IMU "
-                         "mounted the other way round? Check IMU_FORWARD_AXIS / IMU_FORWARD_SIGN in config.py.")
+    # 1. the pull: biggest forward acceleration (smoothed, so a single spike does not count)
+    n = max(1, int(round(config.IMU_PULL_SMOOTH_S / dt)))
+    a_smooth = np.convolve(forward_acceleration(imu), np.ones(n) / n, mode="same")
+    i_pull = int(np.argmax(a_smooth))
+    if i_pull <= i_start:
+        raise ValueError("IMU: the biggest forward acceleration is in the rest phase at the start - "
+                         "is the IMU mounted the other way round? Check IMU_FORWARD_AXIS / "
+                         "IMU_FORWARD_SIGN in config.py.")
 
-    i_pull = int(np.argmax(v >= 0.9 * v.max()))         # start of the final pull
-    window = max(1, int(round(config.IMU_EVENT_WINDOW_S / np.median(np.diff(t)))))
+    # 2. velocity without drift, only UP TO the pull: the big, lasting speed of the pull would
+    #    otherwise disturb the filtered velocity before it (that is where we look for the event)
+    v = _remove_drift(_integrate(imu)[:i_pull + 1], t[:i_pull + 1], mirror_end=True)
+
+    window = max(1, int(round(config.IMU_EVENT_WINDOW_S / dt)))
 
     best = None
     for c in range(i_start, min(i_pull, len(t) - 1)):
