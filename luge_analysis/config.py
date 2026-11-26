@@ -21,20 +21,63 @@ import cv2
 ARUCO_DICTIONARY = cv2.aruco.DICT_6X6_250
 MARKER_ID = 42
 
-# Real side length of the printed marker (black square) in metres.
-# Used to convert pixels into metres. Measure your print with a ruler!
+# Real side length of the printed markers (black square) in metres. BOTH markers
+# must have this size. Used to convert pixels into metres. Measure your print with a ruler!
 MARKER_LENGTH_M = 0.15
 
 # +1 if the sled moves to the RIGHT in the video, -1 if it moves to the LEFT.
 # This makes "forward" always positive in the x signal.
-VIDEO_FORWARD_SIGN = +1
+# If this is wrong, the "maximum extension" is found at the most FORWARD point instead.
+VIDEO_FORWARD_SIGN = -1
 
-# Two identical markers (same ID, same size) are glued to the sled, a fixed
-# distance apart. If one of them is hidden, the other one is still visible.
-# (The code finds ONE sled position from either one or both of them.)
-# The distance between the two markers is measured automatically from the
-# frames where both are visible. At least this many frames must show both.
+# TWO different markers of the SAME size are glued to the sled, a fixed distance
+# apart. If one of them is hidden, the other one still gives the sled position.
+#   Marker A = marker_42.png : ID 42,  dictionary DICT_6X6_250      (ARUCO_DICTIONARY / MARKER_ID above)
+#   Marker B = marker.png    : ID 100, dictionary DICT_ARUCO_ORIGINAL
+# The two images come from DIFFERENT ArUco dictionaries, so the video is searched
+# once per dictionary. (If you print two markers of the same dictionary, put the same
+# dictionary here.) The markers are told apart by their ID.
+# TWO COPIES OF THE SAME MARKER (e.g. the test videos with two marker_42.png): set B to the
+# same dictionary and ID as A. The two copies are then told apart by their position.
+
+MARKER_B_DICTIONARY = cv2.aruco.DICT_ARUCO_ORIGINAL
+MARKER_B_ID = 100
+# MARKER_B_DICTIONARY = cv2.aruco.DICT_6X6_250
+# MARKER_B_ID = 42
+
+# Distance from the centre of marker A to the centre of marker B, as seen in the
+# image: (dx, dy) in metres, dx > 0 = B is to the right of A, dy > 0 = B is below A.
+# None = measure it automatically from the frames where both markers are visible.
+# Only needed as a backup if both markers are never visible together.
+MARKER_B_OFFSET_M = None
+
+# At least this many frames must show both markers to measure their distance.
 VIDEO_MIN_PAIR_FRAMES = 5
+# If they are NEVER seen together, the distance is estimated from the frames where one
+# marker takes over from the other (A in one frame, only B in the next). At least this many.
+VIDEO_MIN_HANDOVERS = 2
+
+# --- when the detector misses a marker (blur, glare) ---
+# 1) a second try on a contrast-enhanced image (True / False)
+VIDEO_RETRY_ENHANCED = True
+# 2) the marker is followed with optical flow from its last known position,
+#    for at most this long [s]. After that the gap stays empty (or is interpolated
+#    if it is shorter than VIDEO_MAX_GAP_S).
+VIDEO_MAX_TRACK_S = 0.30
+# A followed marker must still look like a marker: the black/white contrast around it must be at
+# least this fraction of the contrast when it was last detected (otherwise it is declared lost).
+VIDEO_TRACK_MIN_CONTRAST = 0.3
+
+# --- speed of the video tracking ---
+# The markers are searched in a smaller picture (width at most this many pixels).
+# None = search the full-size picture (slow). Use None only if the markers are very small.
+VIDEO_MAX_DETECT_WIDTH = 960
+# Once the markers are known, only the area around them is searched. The margin around the
+# markers is this many marker sizes (a bigger value = safer for fast movement, but slower).
+VIDEO_SEARCH_MARGIN = 1.5
+# The whole picture is searched anyway every N frames (to find a marker that was lost) ...
+VIDEO_FULL_SEARCH_EVERY = 15
+# ... and always while no marker is known.
 
 # Frame rate that is used ONLY if the video file does not report a valid one.
 VIDEO_FALLBACK_FPS = 60.0
@@ -55,6 +98,16 @@ VIDEO_EVENT_MIN_WINDOW_S = 0.30
 VIDEO_EVENT_MIN_PROMINENCE_M = 0.02
 # How far back [s] we look for the preceding forward swing.
 VIDEO_EVENT_LOOKBACK_S = 1.5
+
+# --- maximum extension in the IMU (event_detection/imu.py, detect_imu_event) ---
+# In the IMU the maximum extension is the moment where the forward VELOCITY (= integral
+# of the forward acceleration) changes from backward (-) to forward (+) before the pull.
+# The sled must have moved backwards at least this fast [m/s] before that moment ...
+IMU_EVENT_MIN_BACK_SPEED_MS = 0.15
+# ... and the sled must move forward at least this fast [m/s] afterwards.
+IMU_EVENT_MIN_FWD_SPEED_MS = 0.15
+# How far [s] before / after the zero crossing these speeds are searched.
+IMU_EVENT_WINDOW_S = 1.5
 
 # -----------------------------------------------------------------------------
 # IMU CSV file

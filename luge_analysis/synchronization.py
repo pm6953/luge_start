@@ -6,10 +6,15 @@ Requirement: "Bring both measurements onto one common time axis".
 
 The IMU and the camera were started at different moments, so their clocks
 differ by an unknown offset. Both measurements contain the same physical
-moment: the MAXIMUM EXTENSION of the sled. We find it in each signal
+moment: the MAXIMUM EXTENSION of the sled = its REARMOST position, where it stops
+moving backward and starts moving forward (velocity = 0). We find it in each signal
 
-    t_video_event  (video clock)   from event_detection/video.py   (Ines)
-    t_imu_event    (IMU clock)     from event_detection/imu.py     (Julius)
+    t_video_event  (video clock)   minimum of x(t)                     event_detection/video.py          (Ines)
+    t_imu_event    (IMU clock)     forward velocity changes - -> +     event_detection/imu.py            (Julius)
+
+IMPORTANT: it must be the SAME moment on both sides. The biggest forward
+acceleration (detect_imu_peak in imu.py) is NOT this moment - it comes later, during
+the pull - and must not be used for the synchronization.
 
 and shift both time axes so that this moment becomes t = 0:
 
@@ -25,6 +30,9 @@ If you need both on the SAME samples, use resample_imu_to_video().
 Interface (see README):
     synchronize(video, imu) -> (t_video_event, t_imu_event, offset)
     adds the key "t_sync" to BOTH dictionaries.
+
+    crop_to_common_range(video, imu) -> (video_view, imu_view, t_start, t_end)
+    OPTIONAL, for the display: only the time range where BOTH measurements have data.
 """
 
 import warnings
@@ -62,7 +70,8 @@ def synchronize(video, imu):
     _check_signal(video, "Video", ["t", "x"])
     _check_signal(imu, "IMU", ["t", "ax"])
 
-    # Both functions raise a ValueError with a readable text if they find nothing
+    # Both functions find the REARMOST position of the sled (maximum extension) and raise a
+    # ValueError with a readable text if they find nothing
     t_video_event = detect_video_event(video)
     t_imu_event = detect_imu_event(imu)
     offset = t_imu_event - t_video_event
@@ -79,6 +88,7 @@ def synchronize(video, imu):
 
     # Check 2: do the signals really look alike? (see check_synchronization)
     video["sync_info"] = check_synchronization(video, imu)
+    video["sync_range"] = common_time_range(video, imu)
     return t_video_event, t_imu_event, offset
 
 
@@ -155,3 +165,50 @@ def resample_imu_to_video(video, imu):
             out[key] = np.interp(out["t_sync"], imu["t_sync"], np.asarray(imu[key], dtype=float),
                                  left=np.nan, right=np.nan)
     return out
+
+
+# -----------------------------------------------------------------------------
+# Only show the part where BOTH measurements have data
+# -----------------------------------------------------------------------------
+def common_time_range(video, imu):
+    """(t_start, t_end) on the synchronized axis where video AND IMU have data.
+
+    - Video: from the first to the last frame with a known sled position (before
+      the marker is first seen / after the sled has left the picture there is nothing).
+    - IMU: its whole recording.
+    Needs "t_sync" in both dictionaries (call synchronize() first).
+    """
+    valid = ~np.isnan(np.asarray(video["x"], dtype=float))
+    if not valid.any():
+        raise ValueError("Video: no marker position available - nothing to show.")
+    t_video = np.asarray(video["t_sync"], dtype=float)[valid]
+    t_imu = np.asarray(imu["t_sync"], dtype=float)
+
+    start = max(t_video[0], t_imu[0])
+    end = min(t_video[-1], t_imu[-1])
+    if end <= start:
+        raise ValueError("Video and IMU have no common time range after the synchronization.")
+    return float(start), float(end)
+
+
+def crop_to_common_range(video, imu):
+    """Copies of video and IMU that contain only the samples inside the common time range.
+
+    The ORIGINAL dictionaries stay unchanged (so loading another file later still works).
+    Every array with one entry per sample is cut; all other entries are copied as they are.
+    Returns (video_view, imu_view, t_start, t_end).
+    """
+    t_start, t_end = common_time_range(video, imu)
+
+    def cut(signal):
+        t_sync = np.asarray(signal["t_sync"], dtype=float)
+        keep = (t_sync >= t_start) & (t_sync <= t_end)
+        out = {}
+        for key, value in signal.items():
+            if isinstance(value, np.ndarray) and value.ndim >= 1 and len(value) == len(keep):
+                out[key] = value[keep]
+            else:
+                out[key] = value
+        return out
+
+    return cut(video), cut(imu), t_start, t_end

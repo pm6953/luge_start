@@ -66,7 +66,9 @@ def detect_video_event(video):
                       "in config.py set correctly?")
 
     # 2. start of the final pull: first moment with 90 % of the maximum velocity
-    i_pull = int(np.argmax(v >= 0.9 * v.max()))
+    #    (only where the marker was really seen: a straight line across a gap is not a pull)
+    v_seen = np.where(valid, v, np.nan)
+    i_pull = int(np.argmax(v_seen >= 0.9 * np.nanmax(v_seen)))
     if i_pull < 3:
         raise ValueError("Video: the strongest forward movement is at the very start - "
                          "there is no backward swing before it. Check VIDEO_FORWARD_SIGN.")

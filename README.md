@@ -84,16 +84,31 @@ As long as these formats stay the same, everyone can work independently.
 - 
 
 ## Video and synchronisation (Ines)
-- Two identical ArUco markers (DICT_6X6_250, ID 42, same size) are glued to the sled, a fixed distance apart,
-  so at least one is visible if the other one is covered. Camera: side view, looking perpendicular at the sled.
-- `track_video` finds all markers with ID 42 in each frame. In frames with both markers it measures the
-  distance between them (left = A, right = B). The sled position is the position of marker A:
-  both visible -> average of A and (B - distance); one visible -> the candidate (p or p - distance)
-  that is closest to the previous position; none -> gap (gaps <= 0.2 s are interpolated).
-- Pixels -> metres: `MARKER_LENGTH_M / median marker side in pixels` (measure the printed marker!).
-- Maximum extension in the video: last pronounced minimum of x before the final pull (`event_detection/video.py`).
+- Two different ArUco markers of the SAME size (`MARKER_LENGTH_M`) are glued to the sled, a fixed distance apart:
+  A = `marker_42.png` (ID 42, dictionary DICT_6X6_250), B = `marker.png` (ID 100, dictionary DICT_ARUCO_ORIGINAL).
+  If one is covered, the other one still gives the position. Camera: side view, looking perpendicular at the sled.
+  The two images come from different dictionaries, so the video is searched once per dictionary
+  (`MARKER_B_DICTIONARY`, `MARKER_B_ID` in `config.py`).
+- `track_video` finds A and B in each frame and tells them apart by their ID. Sled position = position of A;
+  only B seen: position of B minus the distance A -> B (measured from the frames where both are seen, or
+  `MARKER_B_OFFSET_M`); both seen: average.
+- If the detector misses a marker: 2nd try with more contrast, then optical flow from the last known
+  position (up to `VIDEO_MAX_TRACK_S`), then interpolation of gaps <= `VIDEO_MAX_GAP_S`. Longer gaps stay NaN
+  and are listed in `video["missing_intervals"]` and in a warning.
+- Speed: the video is read once; the markers are searched in a smaller picture (`VIDEO_MAX_DETECT_WIDTH`) and,
+  once found, only in the area around them (`VIDEO_SEARCH_MARGIN`; the whole picture every
+  `VIDEO_FULL_SEARCH_EVERY` frames). Do not make the ArUco detector search more thresholds - it gets 3-4x slower.
+  A followed marker must still look like a marker (`VIDEO_TRACK_MIN_CONTRAST`), otherwise it is declared lost.
+- Check the detection yourself: `track_video(path, debug_video_path="debug.mp4")` writes a video with the
+  markers drawn in (green = detected, orange = optical flow, red text = nothing found).
+- Pixels -> metres: marker size in config.py / median marker size in pixels (measure the printed markers!).
+- **Synchronisation event = maximum extension = REARMOST position of the sled (velocity = 0)**, found in both signals:
+  - video: minimum of x(t) before the final pull (`event_detection/video.py`)
+  - IMU: forward velocity (`forward_velocity`: integral of a_x, v = 0 at the end of the rest phase) changes
+    from backward to forward before the pull (`detect_imu_event` in `event_detection/imu.py`, Julius)
+  - NOT the biggest forward acceleration (`detect_imu_peak` in `imu.py`): that comes later, during the pull.
 - `synchronize(video, imu)`: t_sync = t - t_event for both, offset = t_imu_event - t_video_event.
   It also compares the video acceleration with a_x of the IMU (`video["sync_info"]`) and warns if they do not match.
-- Test without real data: `python test_video_markers.py` (two markers, hidden on purpose).
-- Both markers must be visible together for at least a few frames (`VIDEO_MIN_PAIR_FRAMES`), e.g. at the
-  start while the sled is at rest.
+- Test without real data: `python test_video_markers.py` (two markers, hidden / blurred on purpose, offset check).
+- Both markers should be visible together for a few frames (`VIDEO_MIN_PAIR_FRAMES`), e.g. at the start while
+  the sled is at rest. The IMU recording must start with the sled at rest (`IMU_REST_DURATION_S`).
