@@ -99,12 +99,16 @@ def load_imu(path):
     """
     IMU CSV file -> ImuData.
         *_filtered.csv (t, ax, ..., gz)  -> read directly
-        raw Xsens DOT export             -> filter_imu_csv from Julius (file is not written)
+        raw Xsens DOT export             -> filter_imu_csv from Julius
+                                            (saves <name>_filtered.csv next to the raw file)
     """
     if _is_filtered_imu_csv(path):
         table = pd.read_csv(path)
     else:
-        table = filter_imu_csv(path, save=False)
+        try:
+            table = filter_imu_csv(path, save=True)
+        except PermissionError:      # folder is write-protected -> filter without saving
+            table = filter_imu_csv(path, save=False)
     return ImuData(t=table["t"].to_numpy(),
                    acc=table[["ax", "ay", "az"]].to_numpy(),
                    gyro=table[["gx", "gy", "gz"]].to_numpy())
