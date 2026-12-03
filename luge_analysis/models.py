@@ -34,7 +34,7 @@ class ImuData:
     """IMU recording on the IMU's own clock."""
     t: np.ndarray      # time [s], shape (N,), starts at 0
     acc: np.ndarray    # acceleration a_x, a_y, a_z [m/s^2], shape (N, 3)
-    gyro: np.ndarray   # angular velocity w_x, w_y, w_z [rad/s], shape (N, 3)
+    gyro: np.ndarray   # angular velocity w_x, w_y, w_z [°/s] (Xsens DOT export unit), shape (N, 3)
 
     def __post_init__(self):
         self.t = _as_float_array("t", self.t)

@@ -134,9 +134,9 @@ IMU_COLUMNS = {
     "ax": "ax",       # acceleration x  [m/s^2]
     "ay": "ay",       # acceleration y  [m/s^2]
     "az": "az",       # acceleration z  [m/s^2]
-    "gx": "gx",       # angular velocity x  [rad/s]
-    "gy": "gy",       # angular velocity y  [rad/s]
-    "gz": "gz",       # angular velocity z  [rad/s]
+    "gx": "gx",       # angular velocity x  [°/s]
+    "gy": "gy",       # angular velocity y  [°/s]
+    "gz": "gz",       # angular velocity z  [°/s]
 }
 
 # Factor that converts the time column into seconds
@@ -160,12 +160,14 @@ IMU_REST_DURATION_S = 1.0
 WINDOW_TITLE = "Luge Start Measurement"
 WINDOW_SIZE = "1100x800"   # width x height in pixels
 
-# Folders with the saved recordings (shown in the "Recording" list of the GUI).
+# data/ holds ONLY the input files (shown in the "Recording" list of the GUI).
 # A video and an IMU file with the same name belong together, e.g.
-#   data/Video_recordings/test_1.mp4  +  data/imu/test_1.csv
+#   data/video/test_1.mp4  +  data/imu/test_1.csv
 import os as _os
-DATA_FOLDER = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "data")
-VIDEO_FOLDER = _os.path.join(DATA_FOLDER, "Video_recordings")
+PROJECT_FOLDER = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+DATA_FOLDER = _os.path.join(PROJECT_FOLDER, "data")
+VIDEO_FOLDER = _os.path.join(DATA_FOLDER, "video")
 IMU_FOLDER = _os.path.join(DATA_FOLDER, "imu")
-# Saved measurements (button "Save measurement"): one folder per measurement
-SAVED_FOLDER = _os.path.join(DATA_FOLDER, "saved")
+# Saved measurements (button "Save measurement"): one folder per measurement in
+# results/ (output, not input -> not in data/; listed in .gitignore, the videos are big)
+SAVED_FOLDER = _os.path.join(PROJECT_FOLDER, "results")

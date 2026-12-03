@@ -3,16 +3,59 @@
 Measurement of the luge start with a **camera + ArUco marker** and an **IMU**,
 synchronisation of both measurements and a **Tkinter GUI**.
 
-## Installation and start
+## Environment setup
+
+Python 3.10 or newer. In the project folder:
 
 ```bash
+python -m venv .venv
+.venv\Scripts\activate            # Windows   (macOS / Linux: source .venv/bin/activate)
 pip install -r requirements.txt
+```
+
+## Quick start
+
+```bash
 python main.py
 ```
 
-In the window: **Open video** + **Open IMU CSV** (or **Load demo data** for a synthetic test).
-The *Measurement* tab then shows x, y (camera), a_x..a_z and ω_x..ω_z (IMU) on one common
-time axis, with t = 0 at the maximum extension.
+1. Put the recordings into `data/`: a video and an IMU file with the SAME name belong together,
+   e.g. `data/video/test_1.mp4` + `data/imu/test_1.csv`.
+2. Choose the recording in the **Recording** list and press **Load data**
+   (or open single files with **Open video** / **Open IMU CSV**).
+   The marker is tracked (progress in the status line), then video and IMU are synchronized.
+3. **Measurement** tab: video + x, y (camera), a_x..a_z, ω_x..ω_z (IMU) on one common time axis.
+   The red line t₀ is the maximum extension, where video and IMU are aligned.
+   Play / slider / click in a plot move video and cursor together; **Add marker** marks a moment.
+   The sync check (Ines) shows whether video and IMU fit together.
+4. **Analysis** tab: key figures of the start (velocity, acceleration phase, ...).
+5. **Save measurement**: one folder per measurement in `results/` with `report.pdf`, `data.npz`
+   (signals + markers) and a copy of the video. It appears as `[saved] ...` in the Recording list
+   and loads again without tracking.
+
+## Project structure
+
+```
+main.py                     starts the GUI
+luge_analysis/              the modules
+    video_tracking.py         camera + ArUco markers -> x, y                         Ines
+    check_markers.py          check the markers before recording                     Ines
+                              (python -m luge_analysis.check_markers)
+    imu_processing.py         IMU CSV -> a_x..a_z, ω_x..ω_z                          Julius
+    event_detection/          maximum extension in the video (Ines) and the IMU (Julius)
+    synchronization.py        common time axis + sync check                          Ines
+    gui/                      GUI: Measurement + Analysis tab, saving, PDF report    Pia
+    models.py                 data types passed between the modules                 Pia
+    demo_data.py              synthetic test data (video + IMU)                      Pia
+    config.py                 settings, everyone only their own section              All
+data/                       input files only
+    video/                    videos (*.mp4)
+    imu/                      IMU recordings (*.csv)
+results/                    saved measurements (not in git, see .gitignore)
+notebooks/                  experiments and prototyping
+    lecture/                  lecture notebooks (ArUco, Tkinter)
+    experiments/              test_video_markers.py (test with demo data)            Ines
+```
 
 ## Files and owners
 
@@ -23,19 +66,26 @@ time axis, with t = 0 at the maximum extension.
 | `luge_analysis/event_detection/imu.py` | maximum extension in the IMU signal | Julius |
 | `luge_analysis/event_detection/video.py` | maximum extension in the video signal | Ines |
 | `luge_analysis/event_detection/__init__.py` | passes both functions on | – |
-| `luge_analysis/synchronization.py` | synchronisation of both measurements | Ines |
-| `luge_analysis/gui.py` | window and measurement tab | Pia |
-| `luge_analysis/demo_data.py` | synthetic test data (true offset 2.35 s); format given by Julius and Ines | Pia |
+| `luge_analysis/synchronization.py` | synchronisation of both measurements + sync check | Ines |
+| `luge_analysis/gui/app.py` | main window: Recording list, Load data, Save measurement, tabs, status line | Pia |
+| `luge_analysis/gui/measurement_tab.py` | Measurement tab: video + synchronized plots, markers, sync check display, explanation of t₀ | Pia |
+| `luge_analysis/gui/analysis_tab.py` | Analysis tab: key figures + velocity plot | Pia |
+| `luge_analysis/gui/widgets.py` | video player, time slider, plots, cursor | Pia |
+| `luge_analysis/gui/data_sources.py` | the only place where the GUI calls the other modules | Pia |
+| `luge_analysis/gui/analysis.py` | key figures for the coach: velocity, acceleration phase (t₀ until a_x < 0), compression, sled steadiness, tracking-jump check | Pia |
+| `luge_analysis/gui/storage.py` | "Save measurement": report.pdf + data.npz + video copy per measurement in results/; loads them again | Pia |
+| `luge_analysis/gui/report.py` | report.pdf of a saved measurement | Pia |
+| `luge_analysis/models.py` | data types ImuData, VideoTrack, SynchronizedMeasurement | Pia |
 | `luge_analysis/config.py` | settings; everyone changes only their own section (IMU Julius, marker Ines, GUI Pia) | All |
 | `main.py` | starts the GUI | Pia |
 | `README.md` | everyone updates their own part | All |
-| `.gitignore` | leave as it is | – |
+| `.gitignore` | `results/` added (saved measurements with video copies are too big for git) | – |
 
 ### Interfaces between the parts
 
 ```python
 # Julius delivers
-imu = load_imu_csv(path)        # {"t", "ax", "ay", "az", "gx", "gy", "gz"}  [s, m/s², rad/s]
+imu = load_imu_csv(path)        # {"t", "ax", "ay", "az", "gx", "gy", "gz"}  [s, m/s², °/s]
 t_imu_event = detect_imu_event(imu)        # [s], IMU clock
 
 # Ines delivers
@@ -75,7 +125,7 @@ As long as these formats stay the same, everyone can work independently.
 - Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
   Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
 - Time: SampleTimeFine in µs -> IMU_TIME_TO_SECONDS = 1e-6.
-- Open: gyro unit in the export (°/s or rad/s) and possible metadata lines above the header -> check with the first test export.
+- Gyro unit: °/s (Xsens DOT "rate quantities" export, confirmed by the manual and the test data: ~1 °/s at rest, max ~20 °/s). No conversion in the code. Metadata lines above the header are skipped by read_xsens_csv.
 # Drift & Noise
 - low pass filter- Butterworth with around 10-20Hz cutoff
 - use filtfilt

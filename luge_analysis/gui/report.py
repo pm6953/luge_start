@@ -1,0 +1,311 @@
+"""
+report.py                         Owner: Pia
+=========
+
+PDF report of a measurement (written by "Save measurement" as report.pdf)
+and the drawing of the analysis plots, which the Analysis tab of the GUI
+uses as well (so the PDF looks the same as the GUI).
+No Tkinter here.
+
+Pages of the report (A4 landscape):
+    1  overview: name, date, files, synchronization, key figures, markers
+    2  synchronized signals exactly like the Measurement tab of the GUI
+       (the plots / signals that were switched on when saving)
+    3  analysis: velocity over time, position x, forward acceleration
+    4  video frames at t = 0 (maximum extension) and at every marker
+"""
+
+import math
+import textwrap
+
+import cv2
+import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.figure import Figure
+
+from .analysis import PLOT_RANGE_S, analyze_start, format_value, key_figure_groups
+from ..event_detection.imu import detect_imu_event, detect_imu_peak, forward_acceleration
+from ..synchronization import movement_time_range
+
+A4_LANDSCAPE = (11.69, 8.27)     # inch
+MAX_FRAMES = 6                   # video frames on page 4
+MARKER_TEXT_BOX = dict(facecolor="white", edgecolor="purple", alpha=0.85, pad=1.5)
+
+
+# =============================================================================
+# Plot helpers (also used by the GUI)
+# =============================================================================
+def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
+    """
+    Dotted line per marker in every axes, label in label_ax.
+    colour / prefix: colour of the lines / text in front of every label (optional).
+    Returns the drawn lines and texts (so that they can be removed again).
+    """
+    artists = []
+    box = dict(MARKER_TEXT_BOX, edgecolor=colour)
+    for m in markers:
+        for ax in axes:
+            artists.append(ax.axvline(m["t_sync"], color=colour, linestyle=":", linewidth=1.5))
+        if label_ax is not None:
+            artists.append(label_ax.text(m["t_sync"], 0.98, " " + prefix + m["label"],
+                                         transform=label_ax.get_xaxis_transform(), rotation=90,
+                                         va="top", ha="right", fontsize=8, color=colour,
+                                         zorder=10, bbox=box))
+    return artists
+
+
+def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
+    """Velocity (large), position and forward acceleration of a StartAnalysis r."""
+    # ---- velocity over time (main plot) ----------------------------------------
+    ax_vel.plot(r.t_video, r.v_video, color="tab:orange", linewidth=2,
+                label="velocity (video)")
+    ax_vel.plot(r.t_imu, r.v_imu, color="tab:blue", alpha=0.8,
+                label="velocity (IMU, from t = 0)")
+    # the values of the key figures table (IMU)
+    if np.isfinite(r.v_zero_pass_imu):
+        ax_vel.plot(r.t_zero_pass, r.v_zero_pass_imu, "s", color="green",
+                    label=f"at x = 0: {r.v_zero_pass_imu:.2f} m/s")
+    if np.isfinite(r.v_acc_end_imu):
+        ax_vel.plot(r.t_acc_end, r.v_acc_end_imu, "D", color="tab:blue",
+                    label=f"end of acceleration (max): {r.v_acc_end_imu:.2f} m/s")
+    ax_vel.set_ylabel("velocity [m/s]")
+    ax_vel.set_title("Velocity of the start  (t₀ = 0: maximum extension)")
+
+    # ---- position and acceleration (for orientation) ---------------------------
+    ax_pos.plot(r.t_video, r.x_video, color="tab:orange", label="position x (video)")
+    ax_pos.set_ylabel("x [m]")
+    ax_acc.plot(r.t_imu, r.a_forward, color="tab:blue", label="forward acceleration (IMU)")
+    ax_acc.set_ylabel("a [m/s²]")
+    ax_acc.set_xlabel("synchronized time [s]")
+
+    axes = (ax_vel, ax_pos, ax_acc)
+    for ax in axes:
+        ax.grid(True, alpha=0.3)
+        ax.axhline(0, color="black", linewidth=0.8)
+        ax.axvline(0, color="red", linestyle="--",
+                   label="t₀ max extension" if ax is ax_vel else None)
+        if np.isfinite(r.t_acc_end):
+            ax.axvspan(0, r.t_acc_end, color="tab:green", alpha=0.12,
+                       label=f"acceleration phase ({r.t_acc_end:.2f} s)" if ax is ax_vel else None)
+        for t_jump in r.tracking_jumps:
+            ax.axvline(t_jump, color="#b00000", linewidth=0.8, alpha=0.6,
+                       label="tracking jump" if ax is ax_pos and t_jump == r.tracking_jumps[0] else None)
+        if np.isfinite(r.t_zero_pass):
+            ax.axvline(r.t_zero_pass, color="green", linestyle=":",
+                       label="x = 0 passage" if ax is ax_vel else None)
+    draw_markers(axes, markers, label_ax=ax_vel)
+    for ax in axes:
+        ax.legend(loc="best", fontsize=8)
+
+    # ---- show the interesting part around the start ----------------------------
+    start = max(r.t_imu[0], r.t_video[0], PLOT_RANGE_S[0])
+    end = min(r.t_imu[-1], r.t_video[-1], PLOT_RANGE_S[1])
+    if start < end:
+        ax_acc.set_xlim(start, end)
+        for ax, t, values in ((ax_vel, r.t_video, r.v_video), (ax_acc, r.t_imu, r.a_forward)):
+            inside = (t >= start) & (t <= end) & np.isfinite(values)
+            if inside.any():
+                low, high = values[inside].min(), values[inside].max()
+                if ax is ax_vel:          # the IMU velocity must fit as well
+                    v = r.v_imu[np.isfinite(r.v_imu)]
+                    if len(v):
+                        low, high = min(low, v.min()), max(high, v.max())
+                pad = 0.1 * (high - low + 1e-9)
+                ax.set_ylim(low - pad, high + pad)
+
+
+def imu_forward_signal(imu):
+    """
+    ImuData -> (forward acceleration [m/s²],
+                time of the biggest forward acceleration [s],
+                time of the maximum extension [s] or None if it is not found)
+    Both times on the IMU clock (uses forward_acceleration, detect_imu_peak and
+    detect_imu_event from Julius).
+    """
+    imu_dict = {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
+    try:
+        t_extension = detect_imu_event(imu_dict)
+    except ValueError:
+        t_extension = None      # not found: the plot is shown without this line
+    return forward_acceleration(imu_dict), detect_imu_peak(imu_dict), t_extension
+
+
+# Name of the forward acceleration in the plot (checkbox and legend): a_x points in the
+# direction of travel (IMU_FORWARD_AXIS in config.py)
+ACC_FORWARD_NAME = "a_x (forward)"
+
+# Which plots / signals of the Measurement tab are shown:
+#   {plot key: list of visible signal names}, plot key missing or None = plot hidden.
+# The GUI passes its current checkboxes; this is the start view of the GUI.
+DEFAULT_PLOT_VIEW = {"camera": ["x"], "acc": [ACC_FORWARD_NAME], "gyro": None}
+
+
+def plot_time_shift(measurement):
+    """
+    Plot time = t_sync - shift. The plot time starts at 0 at the start of the
+    interesting part (shortly before the sled moves), like in the GUI.
+    """
+    start, _end = movement_time_range(measurement.video_t_sync, measurement.video.x,
+                                      measurement.imu_t_sync)
+    return float(start)
+
+
+def draw_signals(fig, measurement, markers=(), view=None):
+    """
+    The synchronized signals exactly like the Measurement tab of the GUI:
+    same time axis (starts at 0), same event lines, only the plots and signals
+    that are switched on in view (see DEFAULT_PLOT_VIEW).
+    """
+    view = DEFAULT_PLOT_VIEW if view is None else view
+    video, imu = measurement.video, measurement.imu
+    shift = plot_time_shift(measurement)
+    t_v = measurement.video_t_sync - shift
+    t_i = measurement.imu_t_sync - shift
+    _start, end = movement_time_range(measurement.video_t_sync, video.x, measurement.imu_t_sync)
+
+    a_forward, t_peak, _t_extension = imu_forward_signal(imu)
+    t_peak_plot = t_peak - measurement.t_imu_event - shift
+    events = [(-shift, f"t₀ sync event ({-shift:.2f} s)", "red", "--"),
+              (t_peak_plot, f"max. acceleration {a_forward.max():.1f} m/s² ({t_peak_plot:.2f} s)",
+               "darkorange", "-.")]
+
+    plots = [("camera", t_v, np.column_stack([video.x, video.y]), ("x", "y"), "position [m]"),
+             ("acc", t_i, np.column_stack([a_forward, imu.acc[:, 1], imu.acc[:, 2]]),
+              (ACC_FORWARD_NAME, "a_y", "a_z"), "acceleration [m/s²]"),
+             ("gyro", t_i, imu.gyro, ("ω_x", "ω_y", "ω_z"), "angular velocity [°/s]")]
+    plots = [p for p in plots if view.get(p[0]) is not None]
+    if not plots:
+        return
+    axes = np.atleast_1d(fig.subplots(len(plots), 1, sharex=True))
+    for ax, (key, t, data, names, ylabel) in zip(axes, plots):
+        for k, name in enumerate(names):
+            if name in view[key]:
+                ax.plot(t, data[:, k], label=name)
+        for event_time, label, color, style in events:
+            ax.axvline(event_time, color=color, linestyle=style, linewidth=1.5, label=label)
+        ax.set_ylabel(ylabel)
+        ax.grid(True, alpha=0.3)
+        ax.legend(loc="upper left", fontsize=8)
+    shifted = [{"t_sync": m["t_sync"] - shift, "label": m["label"]} for m in markers]
+    draw_markers(axes, shifted, label_ax=axes[0])
+    axes[0].set_title("Video and IMU synchronized at t₀ (maximum extension)")
+    axes[-1].set_xlabel("synchronized time [s]")
+    if end - shift > 0:
+        axes[-1].set_xlim(0, end - shift)     # only the interesting part, starts at 0
+
+
+# =============================================================================
+# PDF report
+# =============================================================================
+def _overview_page(measurement, result, markers, info):
+    fig = Figure(figsize=A4_LANDSCAPE)
+    fig.text(0.05, 0.94, f"Luge start measurement: {info.get('name', '')}",
+             fontsize=18, weight="bold")
+    lines = [
+        f"Saved: {info.get('saved_at', '')}",
+        f"Video file: {info.get('source_video') or '–'}",
+        f"IMU file: {info.get('source_imu') or '–'}",
+        "",
+        f"Maximum extension on the video clock: {measurement.t_video_event:.3f} s",
+        f"Maximum extension on the IMU clock: {measurement.t_imu_event:.3f} s",
+        f"Clock offset IMU − video: {measurement.offset:.3f} s",
+    ]
+    for warning in info.get("sync_warnings", []):
+        lines.append(f"Warning: {warning}")
+    lines = [textwrap.shorten(line, 150, placeholder=" ...") for line in lines]
+    fig.text(0.05, 0.88, "\n".join(lines), fontsize=9, va="top", family="monospace")
+
+    # key figures as a table, one grey title row per group
+    ax = fig.add_axes([0.05, 0.10, 0.6, 0.58])
+    ax.axis("off")
+    ax.set_title("Key figures", loc="left", fontsize=12, weight="bold")
+    cells, group_rows = [], []
+    for title, rows in key_figure_groups(result):
+        group_rows.append(len(cells) + 1)          # +1: the header row of the table
+        cells.append([textwrap.shorten(title, 75, placeholder=" ..."), "", "", ""])
+        cells += [[textwrap.shorten(q, 75, placeholder=" ..."), format_value(v, u), u, s]
+                  for q, v, u, s in rows]
+    table = ax.table(cellText=cells, colLabels=["Quantity", "Value", "Unit", "Source"],
+                     colWidths=[0.56, 0.26, 0.09, 0.09], loc="upper left", cellLoc="left")
+    table.auto_set_font_size(False)
+    table.set_fontsize(8)
+    table.scale(1, 1.15)
+    for row in group_rows:
+        for col in range(4):
+            cell = table[row, col]
+            cell.set_facecolor("#e6e6e6")
+            cell.get_text().set_weight("bold")
+            if cells[row - 1][0].startswith("WARNING"):
+                cell.get_text().set_color("#b00000")
+
+    # markers
+    ax = fig.add_axes([0.70, 0.12, 0.26, 0.45])
+    ax.axis("off")
+    ax.set_title("Markers", loc="left", fontsize=12, weight="bold")
+    shift = plot_time_shift(measurement)       # same times as in the GUI marker list
+    text = "\n".join(f"{m['t_sync'] - shift:.2f} s   {m['label']}" for m in markers) or "no markers"
+    ax.text(0, 1, text, va="top", fontsize=9, family="monospace", transform=ax.transAxes)
+
+    note = ("t = 0: maximum extension (rearmost point). x = 0: start position of the sled. "
+            "Velocity (video) = derivative of the marker position; velocity (IMU) = forward "
+            "acceleration integrated from t = 0 with v = 0 (only right if t = 0 really is the "
+            "rearmost point). Acceleration phase = t = 0 until a_x is below 0 again (end of the pull "
+            "as the sled feels it; the hands are not measured). '–' = no data, e.g. marker not "
+            "visible at that moment.")
+    fig.text(0.05, 0.015, textwrap.fill(note, 170), fontsize=8, color="gray")
+    return fig
+
+
+def _frames_page(measurement, markers, video_path):
+    """Video frames at t = 0 and at the markers (None if there is no video file)."""
+    if video_path is None:
+        return None
+    moments = [(0.0, "t₀ max extension")] + [(m["t_sync"], m["label"]) for m in markers]
+    shift = plot_time_shift(measurement)       # titles in the time of the GUI plots
+    moments = moments[:MAX_FRAMES]
+    capture = cv2.VideoCapture(video_path)
+    if not capture.isOpened():
+        return None
+    fig = Figure(figsize=A4_LANDSCAPE, layout="constrained")
+    fig.suptitle("Video frames", fontsize=14, weight="bold")
+    axes = np.atleast_1d(fig.subplots(math.ceil(len(moments) / 3), 3)).ravel()
+    t_video = measurement.video_t_sync
+    try:
+        for ax, (t_sync, label) in zip(axes, moments):
+            frame_index = int(np.argmin(np.abs(t_video - t_sync)))
+            capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+            ok, frame = capture.read()
+            if ok:
+                ax.imshow(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            ax.set_title(f"t = {t_sync - shift:.2f} s   {label}", fontsize=10)
+        for ax in axes:
+            ax.axis("off")
+    finally:
+        capture.release()
+    return fig
+
+
+def write_report(pdf_path, measurement, markers=(), info=None, video_path=None):
+    """Write the PDF report of a SynchronizedMeasurement to pdf_path."""
+    info = info or {}
+    result = analyze_start(measurement)
+
+    pages = [_overview_page(measurement, result, markers, info)]
+
+    fig = Figure(figsize=A4_LANDSCAPE, layout="constrained")
+    draw_signals(fig, measurement, markers, view=info.get("plot_view"))
+    pages.append(fig)
+
+    fig = Figure(figsize=A4_LANDSCAPE, layout="constrained")
+    axes = fig.subplots(3, 1, sharex=True, gridspec_kw={"height_ratios": [2.2, 1, 1]})
+    draw_analysis(*axes, result, markers)
+    pages.append(fig)
+
+    frames = _frames_page(measurement, markers, video_path)
+    if frames is not None:
+        pages.append(frames)
+
+    with PdfPages(pdf_path) as pdf:
+        for page in pages:
+            pdf.savefig(page)
+    return pdf_path

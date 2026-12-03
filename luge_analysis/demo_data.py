@@ -7,9 +7,9 @@ SYNTHETIC test data, because we do not have a real recording yet.
 
 Two ways to use it:
     make_demo_measurement()    -> SynchronizedMeasurement directly in memory
-                                  (used by the "Load demo data" button)
     generate_demo_data(folder) -> writes demo_video.mp4 and demo_imu.csv
-                                  (to test the real file loaders)
+                                  (to test the real file loaders, used by
+                                  notebooks/experiments/test_video_markers.py)
 Both use the same simulated movement.
 
 The simulated start:

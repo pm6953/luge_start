@@ -221,3 +221,6 @@ __marimo__/
 
 # Generated demo data of the luge start project
 demo_data/
+
+# Saved measurements of the GUI ("Save measurement"): copies of the videos, too big for git
+results/

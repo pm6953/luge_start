@@ -5,10 +5,12 @@ check_markers.py                  Owner: Ines
 Check BEFORE (or right after) recording that both ArUco markers are detected.
 It uses exactly the same detector and settings as the video analysis (config.py).
 
-    python check_markers.py                 # webcam / camera 0
-    python check_markers.py 1               # another camera (1, 2, ...)
-    python check_markers.py http://192.168.0.12:8080/video   # phone as IP camera
-    python check_markers.py data/Video_recordings/test_1.mp4  # a short test recording
+From the project folder:
+
+    python -m luge_analysis.check_markers           # webcam / camera 0
+    python -m luge_analysis.check_markers 1         # another camera (1, 2, ...)
+    python -m luge_analysis.check_markers http://192.168.0.12:8080/video   # phone as IP camera
+    python -m luge_analysis.check_markers data/video/test_1.mp4  # a short test recording
 
 In the window:
     green box  = marker found (with its size in the reduced picture used for detection)
