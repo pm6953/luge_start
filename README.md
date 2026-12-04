@@ -46,15 +46,13 @@ luge_analysis/              the modules
     synchronization.py        common time axis + sync check                          Ines
     gui/                      GUI: Measurement + Analysis tab, saving, PDF report    Pia
     models.py                 data types passed between the modules                 Pia
-    demo_data.py              synthetic test data (video + IMU)                      Pia
     config.py                 settings, everyone only their own section              All
 data/                       input files only
     video/                    videos (*.mp4)
     imu/                      IMU recordings (*.csv)
 results/                    saved measurements (not in git, see .gitignore)
-notebooks/                  experiments and prototyping
+notebooks/                  lecture notebooks
     lecture/                  lecture notebooks (ArUco, Tkinter)
-    experiments/              test_video_markers.py (test with demo data)            Ines
 ```
 
 ## Files and owners
@@ -144,7 +142,7 @@ Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20U
   The zero crossing of ax before the peak is the fastest BACKWARD movement (0.3-1.3 s earlier in our tests),
   the ax peak itself is during the pull (0.3-1 s later) -> neither of them is the maximum extension.
 - Reliability:
-  - found in all 5 test recordings; `test_video_markers.py` gives an offset error of < 0.01 s on demo data
+  - found in all 5 test recordings
   - v comes from integrating ax, so a small offset error makes v drift and shifts the zero crossing.
     Example: rest phase 0.5 s instead of 1.0 s moves the event in test_6 by 0.24 s.
     -> the sled must really be at rest at the beginning, and the time to the event should be short
@@ -178,6 +176,5 @@ Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20U
   - NOT the biggest forward acceleration (`detect_imu_peak` in `imu.py`): that comes later, during the pull.
 - `synchronize(video, imu)`: t_sync = t - t_event for both, offset = t_imu_event - t_video_event.
   It also compares the video acceleration with a_x of the IMU (`video["sync_info"]`) and warns if they do not match.
-- Test without real data: `python test_video_markers.py` (two markers, hidden / blurred on purpose, offset check).
 - Both markers should be visible together for a few frames (`VIDEO_MIN_PAIR_FRAMES`), e.g. at the start while
   the sled is at rest. The IMU recording must start with the sled at rest (`IMU_REST_DURATION_S`).
