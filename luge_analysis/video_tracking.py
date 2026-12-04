@@ -402,6 +402,44 @@ def _handover_distances(labeled):
     return result
 
 
+def _forward_sign(x_px, detected, metres_per_pixel, warn_list):
+    """+1 if the sled moves to the RIGHT in the image, -1 if to the LEFT.
+
+    Uses config.VIDEO_FORWARD_SIGN if it is set (+1 / -1). Otherwise (None) the
+    direction is detected. The athlete rocks the sled back and forth, but the LAST
+    change of direction is always from backward to forward (the final pull), and
+    the sled leaves the picture while still moving forward. So:
+      walk back from the last frame where the sled was seen until the movement
+      turns around (by more than VIDEO_FORWARD_TURN_M); that last movement is forward.
+    (The net displacement "end - start" does NOT work: the camera follows the sled
+    and the sled often leaves the picture right after the pull has started.)
+    """
+    if config.VIDEO_FORWARD_SIGN is not None:
+        return int(np.sign(config.VIDEO_FORWARD_SIGN))
+
+    x_m = x_px[detected] * metres_per_pixel           # only frames where the sled was seen
+    x_end = x_m[-1]
+    tol = config.VIDEO_FORWARD_TURN_M
+    extreme, direction = x_end, 0                      # direction of the movement, seen backwards
+    for value in x_m[::-1]:
+        if direction == 0:
+            if abs(value - x_end) > tol:
+                direction = np.sign(value - x_end)
+                extreme = value
+        elif (value - extreme) * direction > 0:
+            extreme = value                            # still the same movement
+        elif abs(value - extreme) > tol:
+            break                                      # turning point found
+    movement_m = x_end - extreme                       # the last movement (forward)
+    sign = 1 if movement_m >= 0 else -1
+    if abs(movement_m) < config.VIDEO_FORWARD_MIN_MOVEMENT_M:
+        warn_list.append(
+            f"Direction of travel detected automatically, but the last movement is only "
+            f"{abs(movement_m):.2f} m long - the direction ({'right' if sign > 0 else 'left'}) "
+            "may be wrong. If so, set VIDEO_FORWARD_SIGN = +1 or -1 in config.py.")
+    return sign
+
+
 def _nan_intervals(x, t, fps):
     """List of (t_start, t_end) where x is NaN."""
     intervals = []
@@ -613,7 +651,8 @@ def track_video(video_path, progress_callback=None, debug_video_path=None):
     # Position relative to the start: median of the first frames with marker
     first = np.where(detected)[0][:config.VIDEO_ORIGIN_N_FRAMES]
     x0, y0 = np.median(x_px[first]), np.median(y_px[first])
-    x = (x_filled - x0) * metres_per_pixel * config.VIDEO_FORWARD_SIGN
+    forward_sign = _forward_sign(x_px, detected, metres_per_pixel, warn_list)
+    x = (x_filled - x0) * metres_per_pixel * forward_sign
     y = -(y_filled - y0) * metres_per_pixel   # image y points DOWN -> minus
 
     t = np.arange(len(x)) / fps
@@ -639,6 +678,7 @@ def track_video(video_path, progress_callback=None, debug_video_path=None):
     return {"t": t, "x": x, "y": y,
             "detected": detected, "n_markers": n_markers, "tracked": tracked,
             "fps": float(fps), "detection_rate": detection_rate, "pair_rate": pair_rate,
+            "forward_sign": forward_sign,
             "marker_distance_m": marker_distance_m, "scale_m_per_px": metres_per_pixel,
             "missing_intervals": missing, "warnings": warn_list}
 print("VIDEO_FORWARD_SIGN =", config.VIDEO_FORWARD_SIGN)

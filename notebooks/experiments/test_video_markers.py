@@ -35,7 +35,7 @@ from luge_analysis.video_tracking import track_video
 
 # size used in this test (the real size goes into config.py)
 config.MARKER_LENGTH_M = 0.18
-config.VIDEO_FORWARD_SIGN = +1      # the synthetic sled moves to the RIGHT
+config.VIDEO_FORWARD_SIGN = None    # auto-detect (the synthetic sled moves to the RIGHT)
 B_DX_PX, B_DY_PX = 160, 20          # where B sits relative to A (left edges, pixels)
 
 

@@ -25,10 +25,20 @@ MARKER_ID = 42
 # must have this size. Used to convert pixels into metres. Measure your print with a ruler!
 MARKER_LENGTH_M = 0.11
 
-# +1 if the sled moves to the RIGHT in the video, -1 if it moves to the LEFT.
-# This makes "forward" always positive in the x signal.
+# Direction of travel in the video. This makes "forward" always positive in the x signal.
+#   None = detect automatically: the last change of direction is always from backward
+#          to forward (the final pull), so the LAST movement before the sled leaves
+#          the picture is forward.
+#   +1   = force: the sled moves to the RIGHT in the video
+#   -1   = force: the sled moves to the LEFT
 # If this is wrong, the "maximum extension" is found at the most FORWARD point instead.
-VIDEO_FORWARD_SIGN = +1
+VIDEO_FORWARD_SIGN = None
+
+# Automatic direction detection: a change of direction counts only if the sled moves
+# back by more than VIDEO_FORWARD_TURN_M [m] (smaller wiggles are noise). If the last
+# movement is shorter than VIDEO_FORWARD_MIN_MOVEMENT_M [m], a warning is shown.
+VIDEO_FORWARD_TURN_M = 0.05
+VIDEO_FORWARD_MIN_MOVEMENT_M = 0.10
 
 # TWO different markers of the SAME size are glued to the sled, a fixed distance
 # apart. If one of them is hidden, the other one still gives the sled position.

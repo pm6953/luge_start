@@ -61,9 +61,13 @@ def detect_video_event(video):
     xs = _moving_average(x, window)
     v = np.gradient(xs, t)
 
-    if xs[-1] < xs[0]:
-        warnings.warn("The sled ends behind its start position - is VIDEO_FORWARD_SIGN "
-                      "in config.py set correctly?")
+    # Only with a manual direction: the automatic one (video_tracking._forward_sign) already
+    # makes the last movement forward. (The sled may leave the picture before it is ahead
+    # of its start, so "ends behind the start" alone is not an error.)
+    last_seen = np.where(valid)[0][-1]
+    if config.VIDEO_FORWARD_SIGN is not None and v[last_seen] < 0:
+        warnings.warn("The sled moves BACKWARD when it leaves the picture - is VIDEO_FORWARD_SIGN "
+                      "in config.py correct? (None = detect the direction automatically)")
 
     # 2. start of the final pull: first moment with 90 % of the maximum velocity
     #    (only where the marker was really seen: a straight line across a gap is not a pull)
