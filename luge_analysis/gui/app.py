@@ -228,10 +228,9 @@ class LugeStartApp:
         self.recording_name = info.get("name", "measurement")
         self.sync_warnings = list(info.get("sync_warnings", []))
         self.sync_error = None
-        # older saved measurements have no (or an older form of the) sync check -> run Ines' check again
-        self.sync_check = info.get("sync_check")
-        if not self.sync_check or "warning" not in self.sync_check:
-            self.sync_check = check_measurement(measurement)
+        # always run Ines' check again (it takes only milliseconds): the result saved in the
+        # file may come from an older version of the check
+        self.sync_check = check_measurement(measurement)
         self.measurement_tab.set_markers(markers)
         self.refresh_plots()
         self.status.set(f"Saved measurement loaded: {os.path.basename(folder)} "

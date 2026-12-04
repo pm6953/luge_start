@@ -112,7 +112,7 @@ def ines_sync_check(video_dict, imu_dict):
     The sync check of Ines: check_synchronization (synchronization.py). The GUI does
     NOT judge anything itself, it only shows what Ines' check returns:
         {"lag":         shift with the best match [s],
-         "correlation": video acceleration vs. IMU a_x (1 = perfect),
+         "correlation": video velocity vs. IMU forward velocity (1 = perfect),
          "warning":     Ines' warning text, "" = her check found nothing wrong}
     Both dictionaries must already contain "t_sync".
     """

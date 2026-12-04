@@ -59,6 +59,13 @@ REFINE_WINDOW_S = 6.0
 REFINE_SEARCH_S = 0.5
 REFINE_MIN_CORRELATION = 0.8
 
+# Sync check (check_synchronization): warning if the velocities match worse than this, or best
+# when shifted by more than CHECK_MAX_LAG_S. Measured on test_7 - test_9: correct offset
+# r = 0.92 - 0.97; offset wrong by ONE rocking swing (the event on the wrong swing, ~5 s)
+# r = 0.50 - 0.69 - the rocking repeats itself, so a wrong swing still matches a bit.
+CHECK_MIN_CORRELATION = 0.75
+CHECK_MAX_LAG_S = 0.1
+
 
 def _check_signal(signal, name, keys):
     """Raise a readable error if the dictionary is not usable (the GUI shows it in a pop-up)."""
@@ -166,11 +173,17 @@ def _moving_average(a, window):
 
 
 def check_synchronization(video, imu, max_lag_s=0.5):
-    """Compare the acceleration from the video with the IMU acceleration a_x.
+    """Check the synchronization: compare the forward VELOCITY from the video with the IMU velocity.
 
-    If the synchronization is perfect, the video acceleration (2nd derivative
-    of x) and a_x have the same shape, so the best match is at lag = 0.
-      "lag"         : shift [s] with the best match (should be close to 0)
+      video velocity : derivative of x (smoothed over 0.1 s)
+      IMU velocity   : forward_velocity (forward axis and sign from config.py, drift removed)
+    Both are compared over the whole MOVEMENT (movement_time_range: all rocking swings and the
+    start of the pull), on the synchronized time axis, for shifts of up to +/- max_lag_s.
+    (Velocities instead of accelerations: the acceleration from the video is a 2nd derivative of
+    the position and much too noisy for this comparison.)
+    If the synchronization is perfect, the best match is at lag = 0.
+      "lag"         : shift [s] with the best match (should be close to 0);
+                      the video at t_sync matches the IMU at t_sync - lag
       "correlation" : how well they match at that shift (1 = perfect)
     A warning is issued if the match is poor. Returns a dictionary.
     """
@@ -183,37 +196,35 @@ def check_synchronization(video, imu, max_lag_s=0.5):
 
     fps = 1.0 / np.median(np.diff(t))
     x = np.interp(t, t[valid], x_raw[valid])
-    window = max(1, int(round(0.15 * fps)) | 1)
-    a_video = np.gradient(np.gradient(_moving_average(x, window), t), t)
+    v_video = np.gradient(_moving_average(x, max(1, int(round(0.1 * fps)) | 1)), t)
 
-    # IMU a_x on the sample times of the video (common axis t_sync).
-    # NaN where the IMU recording does not cover the video.
-    a_imu_raw = np.interp(t_sync, imu["t_sync"], np.asarray(imu["ax"], dtype=float),
-                          left=np.nan, right=np.nan)
-    ok = ~np.isnan(a_imu_raw)
-    a_imu = _moving_average(np.nan_to_num(a_imu_raw), window)
+    start, end = movement_time_range(t_sync, x_raw, imu["t_sync"])
+    use = valid & (t_sync >= start) & (t_sync <= end)
+    if use.sum() < 10 or v_video[use].std() == 0:
+        return {"lag": np.nan, "correlation": np.nan}
 
-    def correlation(shift):
-        # shift the IMU signal by `shift` samples and compare on the valid part
-        a2 = np.roll(a_imu, shift)
-        ok2 = np.roll(ok, shift)
-        use = ok & ok2
-        if use.sum() < 10 or a_video[use].std() == 0 or a2[use].std() == 0:
+    imu_t_sync = np.asarray(imu["t_sync"], dtype=float)
+    v_imu = forward_velocity(imu)
+
+    def correlation(lag):
+        v = np.interp(t_sync[use] - lag, imu_t_sync, v_imu, left=np.nan, right=np.nan)
+        ok = ~np.isnan(v)
+        if ok.sum() < 10 or v[ok].std() == 0:
             return np.nan
-        return float(np.corrcoef(a_video[use], a2[use])[0, 1])
+        return float(np.corrcoef(v_video[use][ok], v[ok])[0, 1])
 
     max_shift = int(round(max_lag_s * fps))
-    shifts = np.arange(-max_shift, max_shift + 1)
-    values = np.array([correlation(s) for s in shifts])
+    lags = np.arange(-max_shift, max_shift + 1) / fps
+    values = np.array([correlation(lag) for lag in lags])
     if np.isnan(values).all():
         return {"lag": np.nan, "correlation": np.nan}
     best = int(np.nanargmax(values))
-    result = {"lag": float(shifts[best] / fps), "correlation": float(values[best])}
+    result = {"lag": float(lags[best]), "correlation": float(values[best])}
 
-    if result["correlation"] < 0.5:
-        warnings.warn("Video and IMU acceleration do not match well "
+    if result["correlation"] < CHECK_MIN_CORRELATION:
+        warnings.warn("Video and IMU velocity do not match well "
                       f"(correlation {result['correlation']:.2f}) - check the synchronization.")
-    elif abs(result["lag"]) > 0.1:
+    elif abs(result["lag"]) > CHECK_MAX_LAG_S:
         warnings.warn(f"Video and IMU match best when shifted by {result['lag']:.2f} s - "
                       "the event times may be inaccurate.")
     return result
