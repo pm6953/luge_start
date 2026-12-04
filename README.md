@@ -121,6 +121,7 @@ As long as these formats stay the same, everyone can work independently.
 - 6 channels, ax, ay, az, ωx, ωy, ωz
     ax mot important one!
 # CSV file (Xsens DOT)
+Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
 - Sensor: Xsens DOT, recording mode at 60Hz (range ±16 g, ±2000 °/s -> no clipping expected).
 - Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
   Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
