@@ -1,14 +1,5 @@
 """
-data_sources.py                   Owner: Pia
-===============
-
-The ONLY place where the GUI calls the other modules. Everything returned
-from here is one of the types in models.py:
-    load_video                  track_video            (Ines)
-    load_imu                    filter_imu_csv         (Julius)
-    synchronize_measurement     synchronize            (Ines)
-    ines_sync_check             check_synchronization  (Ines) - the GUI only SHOWS it
-    find_recordings             recordings in data/video + data/imu
+data_sources.py - the only place where the GUI calls the other modules (tracking, IMU, synchronization).
 """
 
 import os
@@ -25,12 +16,13 @@ from ..video_tracking import track_video
 
 
 # =============================================================================
-# Data sources
-# The ONLY place where the GUI calls the other modules. Everything returned
-# from here is one of the types in models.py.
+# Loading video and IMU
 # =============================================================================
 def load_video(path, progress_callback=None):
-    """Video file -> VideoTrack  (uses track_video from Ines)."""
+    """Video file -> VideoTrack  (uses track_video of video_tracking.py).
+
+    progress_callback(frame, n_frames) is called for every frame (progress in the status line).
+    """
     track = track_video(path, progress_callback=progress_callback)
     t = np.asarray(track["t"], dtype=float)
     fps = track.get("fps")
@@ -40,6 +32,7 @@ def load_video(path, progress_callback=None):
                       fps=fps if fps is not None else float("nan"))
 
 
+# Columns of an IMU file that is already filtered (the project format)
 IMU_CHANNELS = ("t", "ax", "ay", "az", "gx", "gy", "gz")
 
 
@@ -54,7 +47,7 @@ def load_imu(path):
     """
     IMU CSV file -> ImuData.
         *_filtered.csv (t, ax, ..., gz)  -> read directly
-        raw Xsens DOT export             -> filter_imu_csv from Julius
+        raw Xsens DOT export             -> filter_imu_csv of imu_processing.py
                                             (saves <name>_filtered.csv next to the raw file)
     """
     if _is_filtered_imu_csv(path):
@@ -69,8 +62,15 @@ def load_imu(path):
                    gyro=table[["gx", "gy", "gz"]].to_numpy())
 
 
+# =============================================================================
+# Synchronization and sync check
+# =============================================================================
 def _as_dicts(video, imu):
-    """VideoTrack, ImuData -> the dictionaries that synchronization.py works with."""
+    """VideoTrack, ImuData -> the dictionaries that synchronization.py works with.
+
+    video -> {"t", "x", "y"}
+    imu   -> {"t", "ax", "ay", "az", "gx", "gy", "gz"}
+    """
     video_dict = {"t": video.t, "x": video.x, "y": video.y}
     imu_dict = {"t": imu.t}
     for i, axis in enumerate(("x", "y", "z")):
@@ -82,7 +82,7 @@ def _as_dicts(video, imu):
 def synchronize_measurement(video, imu):
     """
     VideoTrack + ImuData -> (SynchronizedMeasurement, warning texts, sync check)
-    (uses synchronize from Ines; the sync check: see ines_sync_check).
+    (uses synchronize of synchronization.py; the sync check: see run_sync_check).
     Raises ValueError if the synchronization is not possible.
     """
     video_dict, imu_dict = _as_dicts(video, imu)
@@ -93,29 +93,32 @@ def synchronize_measurement(video, imu):
     measurement = SynchronizedMeasurement(video=video, imu=imu,
                                           t_video_event=t_video_event,
                                           t_imu_event=t_imu_event)
-    check = ines_sync_check(video_dict, imu_dict)
+    check = run_sync_check(video_dict, imu_dict)
     # the warning of the check is shown in the sync check label, not twice in the status line
     texts = [str(w.message) for w in caught if str(w.message) not in check["warning"]]
     return measurement, texts, check
 
 
 def check_measurement(measurement):
-    """Sync check of an already synchronized measurement (e.g. a saved one), see ines_sync_check."""
+    """Sync check of an already synchronized measurement (e.g. a saved one), see run_sync_check."""
     video_dict, imu_dict = _as_dicts(measurement.video, measurement.imu)
+    # the common time axis comes from the measurement, no new synchronization
     video_dict["t_sync"] = measurement.video_t_sync
     imu_dict["t_sync"] = measurement.imu_t_sync
-    return ines_sync_check(video_dict, imu_dict)
+    return run_sync_check(video_dict, imu_dict)
 
 
-def ines_sync_check(video_dict, imu_dict):
+def run_sync_check(video_dict, imu_dict):
     """
-    The sync check of Ines: check_synchronization (synchronization.py). The GUI does
-    NOT judge anything itself, it only shows what Ines' check returns:
+    Calls check_synchronization (synchronization.py) and returns its Python warnings
+    as text under "warning" (instead of printing them). The GUI does
+    NOT judge anything itself, it only shows what the check returns:
         {"lag":         shift with the best match [s],
          "correlation": video velocity vs. IMU forward velocity (1 = perfect),
-         "warning":     Ines' warning text, "" = her check found nothing wrong}
+         "warning":     warning text of the check, "" = the check found nothing wrong}
     Both dictionaries must already contain "t_sync".
     """
+    # the check reports problems as warnings -> catch them and return them as text
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         info = check_synchronization(video_dict, imu_dict)
@@ -124,17 +127,25 @@ def ines_sync_check(video_dict, imu_dict):
 
 
 def sync_check_text(check):
-    """Ines' sync check -> (text, background colour) for the label in the Measurement tab."""
+    """Sync check -> (text, background colour) for the label in the Measurement tab.
+
+    grey = not synchronized, orange = could not be computed,
+    light orange = the check issued a warning, green = video and IMU fit.
+    """
     if check is None:
-        return "Sync check (Ines): not synchronized", "lightgray"
+        return "Sync check: not synchronized", "lightgray"
     r, lag = check.get("correlation", np.nan), check.get("lag", np.nan)
     if not np.isfinite(r) or not np.isfinite(lag):
-        return "Sync check (Ines): could not be computed (too little common data)", "orange"
+        return "Sync check: could not be computed (too little common data)", "orange"
     values = f"correlation {r:.2f}, best shift {lag:+.2f} s"
     if check.get("warning"):
-        return f"! Sync check (Ines): {check['warning']}  ({values})", "#ffd27f"
-    return f"✓ Sync check (Ines): video and IMU fit  ({values})", "#a8e6a8"
+        return f"! Sync check: {check['warning']}  ({values})", "#ffd27f"
+    return f"✓ Sync check: video and IMU fit  ({values})", "#a8e6a8"
 
+
+# =============================================================================
+# Recordings in the data folders (the "Recording" list)
+# =============================================================================
 VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov")
 
 
@@ -146,10 +157,10 @@ def find_recordings():
     test_1_filtered.csv exists, that one is used.
     Returns {name: {"video": path or None, "imu": path or None}}, sorted by name.
     """
-    #!!!kann man das auch so machen wenn man uploaded das video und imus dass es automatisch so genannt wird mit der nächsten Zahl?
     recordings = {}
 
     def entry(name):
+        """The entry of this recording name (created empty if it does not exist yet)."""
         return recordings.setdefault(name, {"video": None, "imu": None})
 
     if os.path.isdir(config.VIDEO_FOLDER):
@@ -169,10 +180,10 @@ def find_recordings():
                 if entry(name)["imu"] is None:      # only if there is no raw file
                     entry(name)["imu"] = path
             else:
-                entry(name)["imu"] = path
+                entry(name)["imu"] = path           # the raw file always wins
 
     def sort_key(name):
-        # test_2 before test_10
+        """Sort by prefix and NUMBER, so that test_2 comes before test_10."""
         prefix, _, number = name.rpartition("_")
         return (prefix, int(number)) if number.isdigit() else (name, -1)
 

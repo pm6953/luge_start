@@ -1,13 +1,5 @@
 """
-widgets.py                        Owner: Pia
-==========
-
-Building blocks of the Measurement tab (one class per job):
-    VideoPlayer       shows the frame of a video that belongs to a time
-    Timeline          time slider + Play / Stop + speed, drives player and cursor
-    PlotStack         the plots Camera / Acceleration / Angular velocity + checkboxes + cursor
-    PlotCursor        blue time line in the plots, click / drag to jump
-    SignalPlot        one plot + a checkbox for the plot + one checkbox per signal
+widgets.py - GUI building blocks: video player, time slider, plots and time cursor.
 """
 
 import time
@@ -42,6 +34,7 @@ class SignalPlot:
 
     def __init__(self, title, ylabel, signal_names, redraw, toggle_plot, shown=True,
                  hidden_signals=()):
+        """Create the checkbox variables; the axes is created later by PlotStack.build_axes."""
         self.ax = None                     # set by PlotStack.build_axes
         self.title = title                 # also the title of the checkbox group
         self.ylabel = ylabel               # axis label incl. unit
@@ -113,7 +106,8 @@ class SignalPlot:
             for line in lines:
                 line.set_visible(self.visible[name].get())
 
-        # Legend only with the visible, named lines (signals and event lines)
+        # Legend only with the visible, named lines (signals and event lines);
+        # matplotlib gives unnamed lines a label starting with "_"
         handles = [h for h in self.ax.get_lines()
                    if h.get_visible() and not h.get_label().startswith("_")]
         if handles:
@@ -121,11 +115,11 @@ class SignalPlot:
         elif self.ax.get_legend() is not None:
             self.ax.get_legend().remove()
 
-        # Fit the y axis to the visible signals only
         self.ax.relim(visible_only=True)
         self.ax.autoscale_view(scalex=False)
 
     def on_checkbox(self):
+        """A signal checkbox was clicked: update the lines and redraw."""
         self.apply_visibility()
         self.redraw()
 
@@ -140,13 +134,14 @@ class PlotCursor:
     """
 
     def __init__(self, canvas, on_seek):
+        """Connect the cursor to a FigureCanvasTkAgg; on_seek(t) is called on click / drag."""
         self.canvas = canvas
         self.on_seek = on_seek
-        self.lines = []
+        self.lines = []             # one cursor line per axes
         self.axes = ()
         self.time = 0.0
         self.background = None      # saved picture of the plots without the cursor
-        self.dragging = False
+        self.dragging = False       # True while the left mouse button is held down
         canvas.mpl_connect("draw_event", self._on_draw)
         canvas.mpl_connect("button_press_event", self._on_press)
         canvas.mpl_connect("motion_notify_event", self._on_motion)
@@ -161,12 +156,14 @@ class PlotCursor:
         self.background = None      # old picture is outdated -> wait for the next draw
 
     def move(self, time_value):
+        """Move the cursor lines to time_value [s]."""
         self.time = float(time_value)
         for line in self.lines:
             line.set_xdata([self.time, self.time])
         self._blit()
 
     def _blit(self):
+        """Saved picture + cursor lines on top (or a full redraw if there is no picture yet)."""
         if self.background is None:
             self.canvas.draw_idle()
             return
@@ -176,19 +173,23 @@ class PlotCursor:
         self.canvas.blit(self.canvas.figure.bbox)
 
     def _on_draw(self, _event):
+        """After every full redraw: save the new picture, then draw the cursor on top."""
         self.background = self.canvas.copy_from_bbox(self.canvas.figure.bbox)
         self._blit()
 
     def _on_press(self, event):
+        """Left click inside a plot: jump to that time and start dragging."""
         if event.button == 1 and event.inaxes in self.axes and event.xdata is not None:
             self.dragging = True
             self.on_seek(event.xdata)
 
     def _on_motion(self, event):
+        """Mouse moved while the button is held: follow the mouse."""
         if self.dragging and event.inaxes in self.axes and event.xdata is not None:
             self.on_seek(event.xdata)
 
     def _on_release(self, event):
+        """Left button released: stop dragging."""
         if event.button == 1:
             self.dragging = False
 
@@ -201,6 +202,7 @@ class PlotStack:
     """
 
     def __init__(self, parent, on_layout_changed, on_seek):
+        """Create figure, canvas, the three SignalPlots and the cursor inside parent."""
         self.figure = Figure(figsize=(6, 4), dpi=100, layout="constrained")
         self.canvas = FigureCanvasTkAgg(self.figure, master=parent)
         self.on_layout_changed = on_layout_changed   # called after a plot was switched on / off
@@ -229,6 +231,7 @@ class PlotStack:
 
     @property
     def widget(self):
+        """The Tk widget of the canvas (to pack it into the window)."""
         return self.canvas.get_tk_widget()
 
     def build_axes(self):
@@ -246,12 +249,14 @@ class PlotStack:
             ax.set_yticks([])
             self.axes = (ax,)
             return
+        # squeeze=False: always a 2D array, also for a single plot
         axes = self.figure.subplots(len(shown), 1, sharex=True, squeeze=False)[:, 0]
         for plot, ax in zip(shown, axes):
             plot.ax = ax
         self.axes = tuple(axes)
 
     def _on_plot_toggled(self):
+        """A plot was switched on / off: new axes, then the tab draws everything again."""
         self.build_axes()
         self.on_layout_changed()
 
@@ -276,6 +281,7 @@ class VideoPlayer(ttk.Frame):
     """
 
     def __init__(self, parent, width=400, height=300):
+        """Black video area of (at least) width x height pixels with a placeholder text."""
         super().__init__(parent)
         # pack_propagate(False): the area keeps its size, whatever the picture size is.
         self.area = tk.Frame(self, width=width, height=height, bg="black")
@@ -285,7 +291,7 @@ class VideoPlayer(ttk.Frame):
         self.label.place(relx=0.5, rely=0.5, anchor="center")
         self.photo = None          # keep a reference, otherwise Tk deletes the picture
         self.last_frame = None     # last shown frame (BGR), redrawn on resize
-        self.capture = None
+        self.capture = None        # cv2.VideoCapture of the open file (None = no video)
         self.t = np.zeros(0)       # time of every frame [s] (clock of the VideoTrack)
         self.current_frame = -1    # shown frame; the file is positioned at current_frame + 1
         self.area.bind("<Configure>", self._on_resize)
@@ -293,12 +299,14 @@ class VideoPlayer(ttk.Frame):
 
     @property
     def frame_count(self):
+        """Number of frames of the open video (0 = no video)."""
         return len(self.t) if self.capture is not None else 0
 
     def open(self, path, t=None, placeholder="No video file available"):
         """
         Open a video file (path None -> only the placeholder text).
         t = time of every frame, e.g. VideoTrack.t (None: frame number / fps of the file).
+        Raises RuntimeError if the file cannot be opened (the old video then stays open).
         """
         new_capture = None
         if path is not None:
@@ -319,6 +327,7 @@ class VideoPlayer(ttk.Frame):
         self.show_frame(0)
 
     def close(self):
+        """Release the video file."""
         if self.capture is not None:
             self.capture.release()
         self.capture = None
@@ -362,6 +371,7 @@ class VideoPlayer(ttk.Frame):
             self.current_frame = -1
 
     def show_placeholder(self, text):
+        """Show a grey text instead of a picture."""
         self.last_frame = None
         self.photo = None
         self.label.configure(image="", text=text)
@@ -385,6 +395,7 @@ class VideoPlayer(ttk.Frame):
         self.label.configure(image=self.photo, text="")
 
     def _on_resize(self, _event):
+        """The window size changed: scale the last picture to the new size."""
         if self.last_frame is not None:
             self._display_frame(self.last_frame)
 
@@ -398,22 +409,24 @@ class Timeline(ttk.Frame):
     With frame_times (time of every video frame on the timeline axis) the buttons
     ◀ / ▶ go exactly one frame back / forward and "Frame: [n]" jumps to frame n.
     """
-    TICK_MS = 15
+    TICK_MS = 15                   # while playing, the time is updated every 15 ms
     NO_VIDEO_STEP_S = 1 / 30       # step of ◀ / ▶ when there is no video
 
     def __init__(self, parent, on_time):
+        """Build slider and buttons inside parent; on_time(t) is called on every change."""
         super().__init__(parent)
         self.on_time = on_time
-        self.start = self.end = 0.0
-        self.time = 0.0
-        self.speed = 1.0
+        self.start = self.end = 0.0    # time range of the slider [s]
+        self.time = 0.0                # current time [s]
+        self.speed = 1.0               # playback speed (1 = real time)
         self.playing = False
-        self.after_id = None
+        self.after_id = None           # id of the next _tick (to cancel it)
         self.updating = False          # True while the program moves the slider
         self.play_start_wall = 0.0     # wall clock time when Play was pressed [s]
         self.play_start_time = 0.0     # timeline time when Play was pressed [s]
         self.frame_times = None        # time of every video frame on the timeline axis [s]
 
+        # text line above the slider (set by the tab, e.g. "Frame 12 / 300")
         self.text = tk.StringVar(value="")
         ttk.Label(self, textvariable=self.text).pack(fill="x")
         self.scale = ttk.Scale(self, from_=0, to=0, orient="horizontal", command=self._on_scale)
@@ -422,7 +435,6 @@ class Timeline(ttk.Frame):
         buttons.pack(fill="x")
         ttk.Button(buttons, text="Play", command=self.play).pack(side="left")
         ttk.Button(buttons, text="Stop", command=self.stop).pack(side="left", padx=(6, 0))
-        # one frame back / forward, jump to a frame number
         ttk.Button(buttons, text="◀", width=3,
                    command=lambda: self.step(-1)).pack(side="left", padx=(12, 0))
         ttk.Button(buttons, text="▶", width=3,
@@ -454,6 +466,7 @@ class Timeline(ttk.Frame):
     def set_time(self, time_value):
         """Go to a time (kept inside the range) and tell on_time."""
         self.time = float(np.clip(time_value, self.start, self.end))
+        # updating = True: moving the slider here must not call _on_scale -> seek -> stop
         self.updating = True
         try:
             self.scale.set(self.time)
@@ -468,6 +481,7 @@ class Timeline(ttk.Frame):
         if frames is None or not len(frames):
             self.set_time(self.time + direction * self.NO_VIDEO_STEP_S)
             return
+        # 1e-6: the current frame itself does not count as "next" / "previous"
         if direction > 0:
             later = frames[frames > self.time + 1e-6]
             self.set_time(later[0] if len(later) else self.end)
@@ -500,6 +514,7 @@ class Timeline(ttk.Frame):
         self.set_time(time_value)
 
     def _on_scale(self, value):
+        """The user moved the slider."""
         if not self.updating:
             self.seek(float(value))
 
@@ -515,6 +530,7 @@ class Timeline(ttk.Frame):
         self._tick()
 
     def _tick(self):
+        """One playback step: time = start time + elapsed wall clock time * speed."""
         if not self.playing:
             return
         now = self.play_start_time + (time.perf_counter() - self.play_start_wall) * self.speed

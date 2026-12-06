@@ -1,17 +1,27 @@
 # luge_start
 
 Measurement of the luge start with a **camera + ArUco marker** and an **IMU**,
-synchronisation of both measurements and a **Tkinter GUI**.
+synchronisation of both measurements and a **Tkinter GUI** that shows, analyses
+and saves the measurement.
 
 ## Environment setup
 
-Python 3.10 or newer. In the project folder:
+Python 3.10 or newer (tested with Python 3.11). Tkinter is needed for the GUI: it comes with the
+python.org installer for Windows (option "tcl/tk and IDLE", on by default). In the project folder
+(the folder that contains `main.py` and `requirements.txt`):
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # Windows   (macOS / Linux: source .venv/bin/activate)
 pip install -r requirements.txt
 ```
+
+`requirements.txt` installs opencv-python (>= 4.7, needed for `cv2.aruco.ArucoDetector`), numpy, pandas,
+scipy and matplotlib. Pillow (used for the video picture in the GUI) is installed together with matplotlib.
+If PowerShell refuses to run `activate` (execution policy), use `.venv\Scripts\activate.bat` in cmd, or
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` in PowerShell.
+On Windows, if `python` opens the Microsoft Store instead of starting Python, use the Python launcher:
+`py -3.11 -m venv .venv`.
 
 ## Quick start
 
@@ -21,114 +31,181 @@ python main.py
 
 1. Put the recordings into `data/`: a video and an IMU file with the SAME name belong together,
    e.g. `data/video/test_1.mp4` + `data/imu/test_1.csv`.
+   (Or record a new video with **● Live recording**: the markers are shown live and the video is
+   saved as `data/video/<name>.mp4` with the measured frame rate.)
 2. Choose the recording in the **Recording** list and press **Load data**
    (or open single files with **Open video** / **Open IMU CSV**).
    The marker is tracked (progress in the status line), then video and IMU are synchronized.
 3. **Measurement** tab: video + x, y (camera), a_x..a_z, ω_x..ω_z (IMU) on one common time axis.
    The red line t₀ is the maximum extension, where video and IMU are aligned.
    Play / slider / click in a plot move video and cursor together; **Add marker** marks a moment.
-   The sync check (Ines) shows whether video and IMU fit together.
-4. **Analysis** tab: key figures of the start (velocity, acceleration phase, ...).
+   The sync check shows whether video and IMU fit together.
+4. **Analysis** tab: the key figures of the start (see "Key figures" below)
+   with video player and velocity / position / acceleration plots.
 5. **Save measurement**: one folder per measurement in `results/` with `report.pdf`, `data.npz`
    (signals + markers) and a copy of the video. It appears as `[saved] ...` in the Recording list
    and loads again without tracking.
+
+To check the markers before a recording (camera position, light, marker size):
+
+```bash
+python -m luge_analysis.check_markers        # camera 0, or a camera number / video file
+```
 
 ## Project structure
 
 ```
 main.py                     starts the GUI
 luge_analysis/              the modules
-    video_tracking.py         camera + ArUco markers -> x, y                         Ines
-    check_markers.py          check the markers before recording                     Ines
+    video_tracking.py         camera + ArUco markers -> x, y
+    check_markers.py          check the markers before recording
                               (python -m luge_analysis.check_markers)
-    imu_processing.py         IMU CSV -> a_x..a_z, ω_x..ω_z                          Julius
-    event_detection/          maximum extension in the video (Ines) and the IMU (Julius)
-    synchronization.py        common time axis + sync check                          Ines
-    gui/                      GUI: Measurement + Analysis tab, saving, PDF report    Pia
-    models.py                 data types passed between the modules                 Pia
-    config.py                 settings, everyone only their own section              All
+    imu_processing.py         IMU CSV -> filtered a_x..a_z, ω_x..ω_z
+    event_detection/          maximum extension in the video and in the IMU
+        video.py                minimum of x(t) before the final pull
+        imu.py                  forward velocity changes from - to + before the pull
+    synchronization.py        common time axis + sync check
+    gui/                      GUI: Measurement + Analysis tab, live recording, saving, PDF report
+    models.py                 data types passed between the modules
+    config.py                 all settings (marker size, CSV columns, folders, ...)
 data/                       input files only
     video/                    videos (*.mp4)
     imu/                      IMU recordings (*.csv)
 results/                    saved measurements (not in git, see .gitignore)
-notebooks/                  lecture notebooks
-    lecture/                  lecture notebooks (ArUco, Tkinter)
+notebooks/
+    lecture/                  lecture notebooks 00_Colored_Marker_Tracking.ipynb, 01_ArUco_Marker_Tracking.ipynb,
+                              02_Tkinter_GUI.ipynb and the marker images marker.png, marker_42.png
+    experiments/              (currently empty)
 ```
 
-## Files and owners
+## Files
 
-| File | Content | Owner |
-|------|---------|-------|
-| `luge_analysis/imu_processing.py` | read CSV, calibration, IMU time axis → a_x..a_z, ω_x..ω_z | Julius |
-| `luge_analysis/video_tracking.py` | marker tracking → x, y in metres | Ines |
-| `luge_analysis/event_detection/imu.py` | maximum extension in the IMU signal | Julius |
-| `luge_analysis/event_detection/video.py` | maximum extension in the video signal | Ines |
-| `luge_analysis/event_detection/__init__.py` | passes both functions on | – |
-| `luge_analysis/synchronization.py` | synchronisation of both measurements + sync check | Ines |
-| `luge_analysis/gui/app.py` | main window: Recording list, Load data, Save measurement, tabs, status line | Pia |
-| `luge_analysis/gui/measurement_tab.py` | Measurement tab: video + synchronized plots, markers, sync check display, explanation of t₀ | Pia |
-| `luge_analysis/gui/analysis_tab.py` | Analysis tab: key figures + velocity plot | Pia |
-| `luge_analysis/gui/widgets.py` | video player, time slider, plots, cursor | Pia |
-| `luge_analysis/gui/data_sources.py` | the only place where the GUI calls the other modules | Pia |
-| `luge_analysis/gui/analysis.py` | key figures for the coach: velocity, acceleration phase (t₀ until a_x < 0), compression, sled steadiness, tracking-jump check | Pia |
-| `luge_analysis/gui/storage.py` | "Save measurement": report.pdf + data.npz + video copy per measurement in results/; loads them again | Pia |
-| `luge_analysis/gui/report.py` | report.pdf of a saved measurement | Pia |
-| `luge_analysis/models.py` | data types ImuData, VideoTrack, SynchronizedMeasurement | Pia |
-| `luge_analysis/config.py` | settings; everyone changes only their own section (IMU Julius, marker Ines, GUI Pia) | All |
-| `main.py` | starts the GUI | Pia |
-| `README.md` | everyone updates their own part | All |
-| `.gitignore` | `results/` added (saved measurements with video copies are too big for git) | – |
+Every Python file starts with a short description of what it does.
+
+| File | Content |
+|------|---------|
+| `main.py` | starts the GUI |
+| `luge_analysis/config.py` | all settings in one place (video / marker, IMU, GUI) |
+| `luge_analysis/models.py` | data types ImuData, VideoTrack, SynchronizedMeasurement |
+| `luge_analysis/video_tracking.py` | marker tracking → sled position x, y in metres |
+| `luge_analysis/check_markers.py` | live check of both markers with the same detector as the tracking |
+| `luge_analysis/imu_processing.py` | read the Xsens DOT CSV, time axis in s, 5 Hz low-pass filter → t, ax, ay, az, gx, gy, gz |
+| `luge_analysis/event_detection/video.py` | maximum extension in the video signal |
+| `luge_analysis/event_detection/imu.py` | maximum extension in the IMU signal |
+| `luge_analysis/event_detection/__init__.py` | passes both functions on |
+| `luge_analysis/synchronization.py` | synchronisation of both measurements + sync check |
+| `luge_analysis/gui/app.py` | main window: Recording list, Load data, Save measurement, tabs, status line |
+| `luge_analysis/gui/measurement_tab.py` | Measurement tab: video + synchronized plots, markers, sync check display, explanation of t₀ |
+| `luge_analysis/gui/analysis_tab.py` | Analysis tab: video player, key figures table, velocity plots |
+| `luge_analysis/gui/live_recording.py` | Live recording window: camera picture with live marker check, record button |
+| `luge_analysis/gui/widgets.py` | video player, time slider, plots, cursor |
+| `luge_analysis/gui/data_sources.py` | the only place where the GUI calls the other modules |
+| `luge_analysis/gui/analysis.py` | the 6 key figures (see "Key figures") + tracking-jump check |
+| `luge_analysis/gui/storage.py` | "Save measurement": report.pdf + data.npz + video copy per measurement in results/; loads them again |
+| `luge_analysis/gui/report.py` | report.pdf of a saved measurement + plot drawing shared with the GUI |
+| `.gitignore` | `results/` added (saved measurements with video copies are too big for git) |
 
 ### Interfaces between the parts
 
 ```python
-# Julius delivers
-imu = load_imu_csv(path)        # {"t", "ax", "ay", "az", "gx", "gy", "gz"}  [s, m/s², °/s]
-t_imu_event = detect_imu_event(imu)        # [s], IMU clock
+# IMU (imu_processing.py, event_detection/imu.py)
+imu = filter_imu_csv(path, save=True)   # pandas table with columns t, ax, ay, az, gx, gy, gz  [s, m/s², °/s]
+                                        # (save=True also writes <name>_filtered.csv next to the raw file)
+t_imu_event = detect_imu_event(imu)     # [s], IMU clock (needs the columns "t" and "ax")
 
-# Ines delivers
-video = track_video(path)       # {"t", "x", "y"}  [s, m, m]
+# Video and synchronisation (video_tracking.py, event_detection/video.py, synchronization.py)
+video = track_video(path)               # {"t", "x", "y", ...}  [s, m, m]
 t_video_event = detect_video_event(video)  # [s], video clock
-synchronize(video, imu)         # adds "t_sync" to both dictionaries
+t_video_event, t_imu_event, offset = synchronize(video, imu_dict)   # adds "t_sync" to both dictionaries
 
-# Pia uses these to plot
+# GUI (gui/data_sources.py): the only place where the GUI calls the modules above
+load_imu(path)                  # IMU CSV -> ImuData (uses filter_imu_csv; a *_filtered.csv is read directly)
+load_video(path)                # video   -> VideoTrack (uses track_video)
+synchronize_measurement(video, imu)   # VideoTrack + ImuData -> SynchronizedMeasurement, warnings, sync check
+run_sync_check(video_dict, imu_dict)  # calls check_synchronization -> {"lag", "correlation", "warning"}
+                                      # (both dictionaries need "t_sync"; "warning" = its warnings as text)
 ```
 
-As long as these formats stay the same, everyone can work independently.
+`synchronize` works with dictionaries: `imu_dict` = {"t", "ax", "ay", "az", "gx", "gy", "gz"}
+(in the GUI built from ImuData by `data_sources._as_dicts`).
+As long as these formats stay the same, each part can be changed independently.
 
 ## Before using real data
 
-* Set `MARKER_LENGTH_M` in `config.py` to the size of your printed marker.
-* Set `IMU_COLUMNS` and `IMU_TIME_TO_SECONDS` to match your CSV file.
+* Set `MARKER_LENGTH_M` in `config.py` to the size of your printed marker (see "Marker size").
+* The IMU file must be an Xsens DOT CSV export: `imu_processing.read_xsens_csv` looks for the header line
+  starting with `PacketCounter` and uses the columns `SampleTimeFine` (µs, converted with the fixed factor 1e-6),
+  `Acc_X/Y/Z` and `Gyr_X/Y/Z`; the columns `Euler_X/Y/Z` must be present (they are dropped).
+  `IMU_COLUMNS` and `IMU_TIME_TO_SECONDS` in `config.py` are NOT used by the code (see "Open points").
 * Set `IMU_FORWARD_AXIS` / `IMU_FORWARD_SIGN` according to how the IMU is mounted.
-* The IMU recording must start with the sled at rest (≥ 0.5 s).
+* The IMU recording must start with the sled at rest for at least `IMU_REST_DURATION_S` = 1.0 s:
+  the mean acceleration of this phase is subtracted as offset.
+
+## Marker size
+
+`MARKER_LENGTH_M = 0.11` (side length of the black square in metres, both markers) was measured with a ruler.
+TODO: describe what exactly was measured (which edge, with what tool)
+The value converts pixels into metres (metres per pixel = `MARKER_LENGTH_M` / median marker size in pixels),
+so every position, velocity and the depth of the extension scale with it.
+
+## Key figures
+
+Shown in the Analysis tab and in `report.pdf` (`gui/analysis.py`, `analyze_start` and `key_figure_groups`).
+Time axis: synchronized time, t₀ = 0 = maximum extension. a_x = forward acceleration as loaded
+(5 Hz low-pass, rest offset removed), no extra smoothing. IMU velocity = integral of a_x from t₀ with
+v(t₀) = 0, computed up to `IMU_VELOCITY_S` = 2.0 s. "–" = no data.
+
+The sync uses a different IMU velocity (integral from the start of the recording with a high-pass filter
+against drift, `forward_velocity`) than the key figures (plain integral of a_x from t₀ with v(t₀) = 0, no drift
+correction). This is intended: the sync needs a long signal, the key figures only look at the first seconds
+after t₀.
+
+| Group | Key figure | Definition | Source |
+|---|---|---|---|
+| Result of the start | Max velocity (end of the acceleration phase) [m/s, km/h] | IMU velocity at the end of the acceleration phase | IMU |
+| | Velocity 0.5 s / 1.0 s after t₀ [m/s] | IMU velocity at these times (`VELOCITY_AFTER_T0_S` = (0.5, 1.0)). If the acceleration phase is shorter than the time given, the value lies after the end of the phase (e.g. test_7: duration 0.61 s) | IMU |
+| | Mean acceleration of the phase [m/s²] | max velocity / duration of the acceleration phase | IMU |
+| Timing | Duration of the acceleration phase [s] | from t₀ to the first zero crossing of a_x (from ≥ 0 to < 0) after the a_x peak; the peak is the largest a_x between t = −1 s and `SEARCH_AFTER_S` = 4.0 s (`find_acceleration_end`) | IMU |
+| | Start of the pull relative to t₀ [s] | start of the connected part with a_x > `PULL_START_THRESHOLD_MS2` = 0.2 m/s² that contains t₀; negative = before t₀; "–" if a_x ≤ 0.2 at t₀, or if the connected part already starts at the beginning of the recording (`find_pull_start`) | IMU |
+| Compression (before t₀) | Depth of the max extension [m] | distance of the position x at t₀ behind the start position x = 0 | video |
+
+Above the table a warning row appears if the video position jumps faster than `JUMP_SPEED_MS` = 8 m/s
+between two frames with a position less than 0.3 s apart (`find_tracking_jumps`).
 
 
-## IMU- Thinkabout answers (Julius)
-- Imu is fixed to the lugecenter
+## IMU: notes and answers
+*This section contains the first notes and answers, written before the measurements. Where they differ
+from the current code, this is stated in the notes after them.*
+
+- Imu is fixed to the luge centre
 - Orientation, right-hand-rule
-    x-Axis: forward in travel-direktion
+    x-Axis: forward in travel-direction
     y-Axis: points to the left
     z-Axis: points up
-- Expected accleerations and velocities
+- Expected accelerations and velocities
     z = +9,81 m/s^2
     y = +-0
     x = 0, negative-positive acceleration 
         ai-guess: +-5-6 m/s^2 during backward-/forward-movement; 
         8-9 m/s^2, maximum extension-release
+    - *Note: in test_7 (saved measurement) the peak of the forward acceleration a_x is about 3.2 m/s²
+      (rest offset removed, 5 Hz low-pass). Other recordings: not checked.*
 - 6 channels, ax, ay, az, ωx, ωy, ωz
-    ax mot important one!
-# CSV file (Xsens DOT)
-Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
+    ax most important one!
+### CSV file (Xsens DOT)
+Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
 - Sensor: Xsens DOT, recording mode at 60Hz (range ±16 g, ±2000 °/s -> no clipping expected).
 - Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
   Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
 - Time: SampleTimeFine in µs -> IMU_TIME_TO_SECONDS = 1e-6.
+  - *Note: `IMU_TIME_TO_SECONDS` in `config.py` is currently not used; the factor 1e-6 is built into
+    `imu_processing.filter_imu_csv` (see "Open points").*
 - Gyro unit: °/s (Xsens DOT "rate quantities" export, confirmed by the manual and the test data: ~1 °/s at rest, max ~20 °/s). No conversion in the code. Metadata lines above the header are skipped by read_xsens_csv.
-# Drift & Noise
+### Drift & Noise
 - low pass filter- Butterworth with around 10-20Hz cutoff
+  - *Note: the code uses 5 Hz: `cutoff_hz=5` (4th order, `filtfilt`) in `imu_processing.filter_imu_csv`.*
 - use filtfilt
-# How do you detect the maximum extension, and how reliable is it?
+### How do you detect the maximum extension, and how reliable is it?
 - Maximum extension = end of the compression: arms fully stretched forward, sled at its REARMOST position.
   There the sled stops moving backward and starts moving forward -> velocity v = 0, NOT a = 0.
 - Detection (`detect_imu_event` in `event_detection/imu.py`):
@@ -143,6 +220,8 @@ Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20U
   the ax peak itself is during the pull (0.3-1 s later) -> neither of them is the maximum extension.
 - Reliability:
   - found in all 5 test recordings
+    - *Note: by now `data/` contains 9 recordings with video and IMU file (test_1, 2, 4, 5, 6, 7, 8, 9, 11).
+      Whether the event is found in all of them: not checked.*
   - v comes from integrating ax, so a small offset error makes v drift and shifts the zero crossing.
     Example: rest phase 0.5 s instead of 1.0 s moves the event in test_6 by 0.24 s.
     -> the sled must really be at rest at the beginning, and the time to the event should be short
@@ -150,7 +229,7 @@ Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20U
   - the video minimum of x(t) does not need integration and is the more robust reference;
     `synchronization.py` compares both signals and warns if they do not match
 
-## Video and synchronisation (Ines)
+## Video and synchronisation
 - Two different ArUco markers of the SAME size (`MARKER_LENGTH_M`) are glued to the sled, a fixed distance apart:
   A = `marker_42.png` (ID 42, dictionary DICT_6X6_250), B = `marker.png` (ID 100, dictionary DICT_ARUCO_ORIGINAL).
   If one is covered, the other one still gives the position. Camera: side view, looking perpendicular at the sled.
@@ -171,10 +250,67 @@ Xsense DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20U
 - Pixels -> metres: marker size in config.py / median marker size in pixels (measure the printed markers!).
 - **Synchronisation event = maximum extension = REARMOST position of the sled (velocity = 0)**, found in both signals:
   - video: minimum of x(t) before the final pull (`event_detection/video.py`)
-  - IMU: forward velocity (`forward_velocity`: integral of a_x, v = 0 at the end of the rest phase) changes
-    from backward to forward before the pull (`detect_imu_event` in `event_detection/imu.py`, Julius)
+  - IMU: forward velocity (`forward_velocity`: integral of a_x from the start of the recording, slow drift
+    removed with a high-pass filter `IMU_VELOCITY_HIGHPASS_HZ`) changes
+    from backward to forward before the pull (`detect_imu_event` in `event_detection/imu.py`)
   - NOT the biggest forward acceleration (`detect_imu_peak` in `imu.py`): that comes later, during the pull.
 - `synchronize(video, imu)`: t_sync = t - t_event for both, offset = t_imu_event - t_video_event.
-  It also compares the video acceleration with a_x of the IMU (`video["sync_info"]`) and warns if they do not match.
+  The offset is then refined by matching the video and IMU velocity in the seconds before the event
+  (`refine_offset`). The sync check (`check_synchronization`) compares the video velocity with the
+  IMU velocity over the whole movement and warns if they do not match.
+  The offset is the difference between the two clocks. The recordings start independently, there is no
+  common trigger, so the offset can be several seconds. It is not a quality measure; the quality is shown
+  by the sync check (correlation and remaining shift).
 - Both markers should be visible together for a few frames (`VIDEO_MIN_PAIR_FRAMES`), e.g. at the start while
   the sled is at rest. The IMU recording must start with the sled at rest (`IMU_REST_DURATION_S`).
+
+## GUI
+- Built with the building blocks of lecture notebook `02_Tkinter_GUI.ipynb` (tk.Tk, Buttons, StringVar /
+  BooleanVar, matplotlib in Tkinter, ttk.Notebook, filedialog).
+- The GUI only calls the other modules through `gui/data_sources.py` and only works with the types of
+  `models.py`. It does not judge the synchronization itself: the sync check label only shows the
+  result of `check_synchronization`.
+- Time axis of the Measurement tab: starts at 0 shortly before the sled moves (`movement_time_range`);
+  t₀ (maximum extension) is the red dashed line. The Analysis tab uses the synchronized time (t₀ = 0).
+- Acceleration phase in the analysis = from t₀ until a_x falls below 0 after its peak
+  (end of the pull as the sled feels it; hands and handles are not measured), see "Key figures".
+- Saved measurement (`results/<name>_<YYYY-MM-DD_HH-MM-SS>/`, created with `exist_ok=False`, so an older
+  measurement is never overwritten): `report.pdf` (overview + key figures, signals, analysis plots,
+  video frames at t₀ and at every marker), `data.npz` (all signals, markers with `t_sync` and `label`,
+  event times, info) and `video.<ext>`, an unchanged copy of the video.
+
+## Known limitations
+
+- There is no common clock or hardware trigger. The synchronisation relies on finding the maximum
+  extension t₀ in both signals.
+- The camera measures only in 2D from the side: x (forward) and y (up) in the image plane
+  (`video_tracking.track_video`, `x = (x_filled - x0) * metres_per_pixel * forward_sign`).
+- The scale comes from the marker size: `metres_per_pixel = MARKER_LENGTH_M / median_side`
+  (`video_tracking.py`). If the markers are not perpendicular to the camera (perspective), the scale is wrong.
+- The IMU velocity is only reliable for a short time after t₀: it is the plain integral of a_x without drift
+  correction and is only computed up to `IMU_VELOCITY_S` = 2.0 s (`gui/analysis.py`, `analyze_start`).
+- The sync check checks the consistency of video and IMU, it is not an independent validation: the offset was
+  already refined by matching the same velocities (`refine_offset`), and `check_synchronization` compares
+  them again (`synchronization.py`).
+- Tracking outliers after the sled has left the picture can stay undetected: `find_tracking_jumps`
+  (`gui/analysis.py`) only checks steps across gaps of at most 0.3 s.
+- The key figures depend on the filtering (5 Hz low-pass, `imu_processing.filter_imu_csv`) and on the
+  thresholds: a_x < 0 for the end of the acceleration phase, `PULL_START_THRESHOLD_MS2` = 0.2 m/s² for the
+  start of the pull (`gui/analysis.py`).
+
+## References
+
+- Lecture notebooks: `notebooks/lecture/00_Colored_Marker_Tracking.ipynb`,
+  `notebooks/lecture/01_ArUco_Marker_Tracking.ipynb`, `notebooks/lecture/02_Tkinter_GUI.ipynb`
+- Libraries (`requirements.txt`): OpenCV (`opencv-python`, ArUco module `cv2.aruco`), numpy, pandas, scipy,
+  matplotlib; Tkinter (Python standard library), Pillow (installed with matplotlib)
+- Xsens DOT User Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
+
+TODO: state whether AI coding tools were used, according to the course rules.
+
+## Open points
+
+- `IMU_COLUMNS` and `IMU_TIME_TO_SECONDS` in `config.py` are not used anywhere: `imu_processing.py` has the
+  Xsens DOT column names and the time factor 1e-6 built in. Changing them in `config.py` has no effect.
+- Loading a raw IMU CSV always writes `<name>_filtered.csv` again (`load_imu` → `filter_imu_csv(save=True)`).
+  These files are in git, so they show up as changed after loading (only rounding differences).

@@ -1,29 +1,5 @@
 """
-storage.py                        Owner: Pia
-==========
-
-Save and load a measurement ("Save measurement" button).
-No Tkinter here.
-
-Every saved measurement gets its OWN folder with a unique name
-(name + date + time) and three files:
-
-    results/test_7_2026-11-27_10-30-05/
-        report.pdf   the report for the coach: overview, key figures, all plots,
-                     video frames (see report.py)
-        data.npz     the synchronized signals + markers + event times, in ONE file.
-                     Needed so that the measurement can be opened again ("[saved] ..."
-                     in the Recording list).
-                     (numpy format: np.load("data.npz") in Python)
-        video.mp4    an unchanged copy of the original video (same extension as the
-                     original). The frames still fit the saved signals exactly, and the
-                     measurement stays complete when the original file is moved or deleted.
-
-A saved measurement is loaded WITHOUT tracking the video again (fast).
-Measurements saved before the video was copied only know the path of the original
-video; it is used if the file still exists.
-
-Older saved measurements (CSV files + info.json) can still be loaded.
+storage.py - saves a measurement (report.pdf, data.npz, video copy) into results/ and loads it again.
 """
 
 import json
@@ -48,7 +24,7 @@ OLD_INFO_FILE = "info.json"
 OLD_VIDEO_SIGNALS_FILE = "video_signals.csv"
 OLD_IMU_SIGNALS_FILE = "imu_signals.csv"
 OLD_MARKERS_FILE = "markers.csv"
-OLD_CSV_ENCODING = "utf-8-sig"
+OLD_CSV_ENCODING = "utf-8-sig"   # UTF-8 with BOM, as the old CSV files were written
 
 
 def _safe_name(name):
@@ -69,23 +45,27 @@ def save_measurement(root_folder, name, measurement, video_path=None, markers=()
     If something goes wrong, the half-written folder is deleted again.
     """
     now = datetime.now()
+    # date and time in the folder name -> every save gets a new folder
     folder = os.path.join(root_folder, f"{_safe_name(name)}_{now:%Y-%m-%d_%H-%M-%S}")
     os.makedirs(folder, exist_ok=False)     # never overwrite an older measurement
     try:
         _write_measurement(folder, now, name, measurement, video_path, markers, extra_info)
     except BaseException:
+        # BaseException: also when the program is interrupted (Ctrl+C)
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return folder
 
 
 def _write_measurement(folder, now, name, measurement, video_path, markers, extra_info):
+    """Write the three files of a measurement into the (new, empty) folder."""
     # ---- copy of the video (unchanged, so every frame still fits the signals) ----
     video_file = None
     if video_path is not None and os.path.isfile(video_path):
         video_file = VIDEO_FILE + os.path.splitext(video_path)[1].lower()
         shutil.copy2(video_path, os.path.join(folder, video_file))
 
+    # ---- information about the measurement (stored as JSON text inside data.npz) ----
     info = {
         "name": name,
         "saved_at": now.isoformat(timespec="seconds"),
@@ -106,6 +86,7 @@ def _write_measurement(folder, now, name, measurement, video_path, markers, extr
         marker_label=np.array([m["label"] for m in markers], dtype=str),
         info=np.array(json.dumps(info, ensure_ascii=False)))
 
+    # ---- the PDF report (uses the video COPY for the frames page) ----
     write_report(os.path.join(folder, REPORT_FILE), measurement, markers, info,
                  video_path=os.path.join(folder, video_file) if video_file else None)
 
@@ -114,6 +95,7 @@ def find_saved_measurements(root_folder):
     """Folders in root_folder that contain a saved measurement, newest first."""
     if not os.path.isdir(root_folder):
         return []
+    # a folder counts if it has data.npz (new format) or info.json (old format)
     folders = [os.path.join(root_folder, f) for f in os.listdir(root_folder)
                if os.path.isfile(os.path.join(root_folder, f, DATA_FILE))
                or os.path.isfile(os.path.join(root_folder, f, OLD_INFO_FILE))]
@@ -147,6 +129,7 @@ def _saved_video_path(folder, info):
     the same name in the video folder (e.g. after data/Video_recordings -> data/video).
     None = no video.
     """
+    # in this order: copy in the folder, original path, same file name in data/video
     candidates = []
     if info.get("video_file"):
         candidates.append(os.path.join(folder, info["video_file"]))
@@ -175,6 +158,7 @@ def _load_old_format(folder):
     markers = []
     markers_path = os.path.join(folder, OLD_MARKERS_FILE)
     if os.path.isfile(markers_path):
+        # keep_default_na=False: a label like "NA" stays text instead of becoming NaN
         table = pd.read_csv(markers_path, keep_default_na=False, encoding=OLD_CSV_ENCODING)
         markers = [{"t_sync": float(t), "label": str(label)}
                    for t, label in zip(table["t_sync"], table["label"])

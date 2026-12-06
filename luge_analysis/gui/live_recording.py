@@ -1,30 +1,5 @@
 """
-live_recording.py                 Owner: Pia
-=================
-
-"Live recording" window: live camera picture with the two ArUco markers of the
-sled shown as they are detected, Start / Stop recording, the video is saved as
-
-    data/video/<name>.mp4
-
-and can then be analysed with the normal video tracking of Ines (track_video),
-exactly like every other recording ("Track now" after saving, or later with the
-Recording list once data/imu/<name>.csv is there as well).
-
-The marker detection in the live picture uses the SAME detector and settings as
-Ines' video tracking (the functions that her check_markers.py uses), nothing is
-changed in her code. It is only a live check - the real tracking is done later.
-
-Frame rate: track_video computes the time of a frame as  frame number / fps of the
-file. Webcams often deliver fewer frames than they claim (e.g. 27 instead of 30).
-So the real frame rate is MEASURED while recording and written into the file;
-otherwise the video time axis would be stretched and the synchronization with
-the IMU would be wrong.
-
-Built like lecture notebook "01_ArUco_Marker_Tracking.ipynb" (cv2.VideoCapture,
-detector per frame, boxes drawn into the frame) inside a Tkinter window.
-The camera is read in its own thread, so that every frame is recorded even
-while the window is busy with the marker detection.
+live_recording.py - "Live recording" window: records a video with the camera and shows the detected markers live.
 """
 
 import os
@@ -63,6 +38,7 @@ def next_free_name(prefix="test"):
     for folder in (config.VIDEO_FOLDER, config.IMU_FOLDER):
         if os.path.isdir(folder):
             for file in os.listdir(folder):
+                # e.g. test_3.mp4, test_3.csv or test_3_filtered.csv -> 3
                 match = re.fullmatch(rf"{prefix}_(\d+)(_filtered)?\.\w+", file)
                 if match:
                     numbers.append(int(match.group(1)))
@@ -77,10 +53,12 @@ class CameraThread(threading.Thread):
     Reads the camera (or, for testing, a video file played in real time) in its
     own thread. latest() returns the newest frame for the live picture; between
     start_recording() and stop_recording() EVERY frame is written to the file.
+    All values that both threads use are protected by self.lock.
     """
 
     def __init__(self, source):
-        super().__init__(daemon=True)
+        """Open the camera (index) or video file (path). Raises RuntimeError if that fails."""
+        super().__init__(daemon=True)            # daemon: ends together with the program
         self.capture = cv2.VideoCapture(source)
         if not self.capture.isOpened():
             self.capture.release()
@@ -92,14 +70,15 @@ class CameraThread(threading.Thread):
             self.file_fps = fps if fps and fps > 1 else 30.0
         self.lock = threading.Lock()
         self.running = True
-        self.frame = None
+        self.frame = None                        # newest frame (BGR)
         self.frame_times = deque(maxlen=120)     # arrival times of the last frames [s]
-        self.writer = None
-        self.n_written = 0
+        self.writer = None                       # cv2.VideoWriter while recording, else None
+        self.n_written = 0                       # number of recorded frames
         self.first_time = self.last_time = None  # time of the first / last recorded frame
-        self.error = None
+        self.error = None                        # error text if the camera stopped
 
     def run(self):
+        """Thread loop: read frames until stop() is called or the camera fails."""
         next_due = time.perf_counter()
         while self.running:
             success, frame = self.capture.read()
@@ -113,7 +92,7 @@ class CameraThread(threading.Thread):
             with self.lock:
                 self.frame = frame
                 self.frame_times.append(now)
-                if self.writer is not None:
+                if self.writer is not None:      # recording: write EVERY frame
                     self.writer.write(frame)
                     self.n_written += 1
                     if self.first_time is None:
@@ -122,6 +101,7 @@ class CameraThread(threading.Thread):
         self.capture.release()
 
     def latest(self):
+        """The newest frame (None before the first frame)."""
         with self.lock:
             return self.frame
 
@@ -134,6 +114,7 @@ class CameraThread(threading.Thread):
         return (len(times) - 1) / (times[-1] - times[0])
 
     def start_recording(self, path, fps):
+        """Start writing every frame to `path` (frame rate `fps` in the file header)."""
         frame = self.latest()
         if frame is None:
             raise RuntimeError("No camera picture yet.")
@@ -157,6 +138,7 @@ class CameraThread(threading.Thread):
         return n, fps
 
     def stop(self):
+        """End the thread (waits at most 2 s) and close a running recording."""
         self.running = False
         self.join(timeout=2.0)
         self.stop_recording()
@@ -188,11 +170,12 @@ def rewrite_with_fps(source_path, target_path, fps):
 class LiveRecordingWindow(tk.Toplevel):
     """
     Name, live picture with the detected markers, round record button (start / stop).
-    on_saved(path) is called after a video was saved (the main window offers
-    to track it with Ines' video tracking).
+    on_saved(path) is called after a video was saved (the main window then chooses
+    it in the Recording list, so it can be tracked with "Load data").
     """
 
     def __init__(self, parent, on_saved=None):
+        """Build the window (the camera is only opened with the "Open camera" button)."""
         super().__init__(parent)
         self.title("Live recording")
         # never higher / wider than the screen (otherwise the record button is cut off)
@@ -200,13 +183,14 @@ class LiveRecordingWindow(tk.Toplevel):
         height = min(760, int(self.winfo_screenheight() * 0.8))
         self.geometry(f"{width}x{height}+30+20")
         self.on_saved = on_saved
-        self.camera = None
+        self.camera = None              # CameraThread while the camera is open
         self.recording_path = None      # temporary file while recording
         self.final_path = None          # data/video/<name>.mp4
-        self.record_start = None
-        self.after_id = None
+        self.record_start = None        # wall clock time when the recording started [s]
+        self.after_id = None            # id of the next live picture update (to cancel it)
         self.detectors = _make_detectors()
         self.specs = _marker_specs()
+        # "both found" of the last HISTORY_S seconds of live pictures
         self.both_history = deque(maxlen=int(HISTORY_S * 1000 / SHOW_EVERY_MS))
 
         # ---- name + open camera -------------------------------------------------------
@@ -222,6 +206,8 @@ class LiveRecordingWindow(tk.Toplevel):
 
         # ---- record button like on a phone camera (packed BEFORE the picture, at the
         #      bottom, so it can never be pushed out of the window) ----------------------
+        # three columns: status text | record button | Close; outer columns equally wide,
+        # so the button stays in the middle
         bottom = tk.Frame(self, pady=6)
         bottom.pack(side="bottom", fill="x")
         bottom.columnconfigure(0, weight=1, uniform="side")
@@ -264,6 +250,7 @@ class LiveRecordingWindow(tk.Toplevel):
             c.create_rectangle(m, m, size - m, size - m, fill="#e02020", outline="")
 
     def _on_space(self, _event):
+        """Space bar = record button (except while typing the name)."""
         if self.focus_get() is not self.name_entry:     # typing a name: space is a character
             self.toggle_recording()
 
@@ -279,13 +266,13 @@ class LiveRecordingWindow(tk.Toplevel):
     # -------------------------------------------------------------------------
     def open_camera(self, source=None):
         """Open the laptop camera - or a video file as source (for tests)."""
-        if self.recording_path is not None:
+        if self.recording_path is not None:      # never switch the camera while recording
             return
         if source is None:
             source = CAMERA_INDEX
         self._close_camera()
         self.player.show_placeholder("Opening the camera ...")
-        self.update()
+        self.update()                            # show the text, opening can take a few seconds
         try:
             self.camera = CameraThread(source)
         except RuntimeError as error:
@@ -297,6 +284,7 @@ class LiveRecordingWindow(tk.Toplevel):
         self._show_live()
 
     def _close_camera(self):
+        """Stop the live picture updates and the camera thread."""
         if self.after_id is not None:
             self.after_cancel(self.after_id)
             self.after_id = None
@@ -322,7 +310,8 @@ class LiveRecordingWindow(tk.Toplevel):
         self.after_id = self.after(SHOW_EVERY_MS, self._show_live)
 
     def _draw_markers(self, frame):
-        """Detect marker A and B with Ines' detector, draw them, return the status text."""
+        """Detect marker A and B with the tracking detector, draw them, return the status text."""
+        # same picture preparation as the video tracking: grey, reduced to VIDEO_MAX_DETECT_WIDTH
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         scale = 1.0
         if config.VIDEO_MAX_DETECT_WIDTH and gray.shape[1] > config.VIDEO_MAX_DETECT_WIDTH:
@@ -332,6 +321,7 @@ class LiveRecordingWindow(tk.Toplevel):
         lines = []
         found_both = True
         for label in ("A", "B"):
+            # several candidates: the biggest one (m[2] = side length in pixels)
             found = max(candidates[label], key=lambda m: m[2]) if candidates[label] else None
             marker_id = self.specs[label][1]
             if found is None:
@@ -354,6 +344,7 @@ class LiveRecordingWindow(tk.Toplevel):
     # Recording
     # -------------------------------------------------------------------------
     def start_recording(self):
+        """Check the name and start writing into a temporary file in data/video."""
         if self.camera is None or self.recording_path is not None:
             return
         name = safe_name(self.name.get())
@@ -362,13 +353,15 @@ class LiveRecordingWindow(tk.Toplevel):
             return
         self.name.set(name)
         final_path = os.path.join(config.VIDEO_FOLDER, name + VIDEO_EXTENSION)
-        if os.path.exists(final_path):
+        if os.path.exists(final_path):           # never overwrite an existing recording
             messagebox.showerror("Live recording",
                                  f"data/video/{name}{VIDEO_EXTENSION} already exists.\n"
                                  "Please choose another name.", parent=self)
             return
+        # frame rate for the file header: measured if possible, else what the camera reports
         fps = self.camera.measured_fps() or self.camera.capture.get(cv2.CAP_PROP_FPS) or 30.0
         os.makedirs(config.VIDEO_FOLDER, exist_ok=True)
+        # temporary file starts with "." -> not shown in the Recording list while recording
         recording_path = os.path.join(config.VIDEO_FOLDER, f".{name}.recording{VIDEO_EXTENSION}")
         try:
             self.camera.start_recording(recording_path, fps)
@@ -425,6 +418,7 @@ class LiveRecordingWindow(tk.Toplevel):
             self.on_saved(final_path)
 
     def close(self):
+        """Close the window; a running recording is stopped first (after asking)."""
         if self.recording_path is not None:
             if not messagebox.askyesno("Live recording",
                                        "A recording is running. Stop it?", parent=self):

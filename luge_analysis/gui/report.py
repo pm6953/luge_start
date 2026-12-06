@@ -1,22 +1,10 @@
 """
-report.py                         Owner: Pia
-=========
-
-PDF report of a measurement (written by "Save measurement" as report.pdf)
-and the drawing of the analysis plots, which the Analysis tab of the GUI
-uses as well (so the PDF looks the same as the GUI).
-No Tkinter here.
-
-Pages of the report (A4 landscape):
-    1  overview: name, date, files, synchronization, key figures, markers
-    2  synchronized signals exactly like the Measurement tab of the GUI
-       (the plots / signals that were switched on when saving)
-    3  analysis: velocity over time, position x, forward acceleration
-    4  video frames at t = 0 (maximum extension) and at every marker
+report.py - writes the PDF report and draws the plots that the GUI uses as well.
 """
 
 import math
 import textwrap
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -24,12 +12,18 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
 
 from .analysis import PLOT_RANGE_S, analyze_start, format_value, key_figure_groups
+from .data_sources import check_measurement
 from ..event_detection.imu import detect_imu_event, detect_imu_peak, forward_acceleration
 from ..synchronization import movement_time_range
 
 A4_LANDSCAPE = (11.69, 8.27)     # inch
 MAX_FRAMES = 6                   # video frames on page 4
+# white box behind the marker labels, so they are readable on top of the curves
 MARKER_TEXT_BOX = dict(facecolor="white", edgecolor="purple", alpha=0.85, pad=1.5)
+# Start of the warning texts of synchronization.check_synchronization. Saved warnings that start like
+# this are not shown in the report: the sync check is computed again there (saved ones may be outdated).
+SYNC_CHECK_WARNING_STARTS = ("Video and IMU velocity do not match well",
+                             "Video and IMU match best when shifted by")
 
 
 # =============================================================================
@@ -38,6 +32,7 @@ MARKER_TEXT_BOX = dict(facecolor="white", edgecolor="purple", alpha=0.85, pad=1.
 def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
     """
     Dotted line per marker in every axes, label in label_ax.
+    markers: list of {"t_sync": time on the x axis of the plots [s], "label": text}
     colour / prefix: colour of the lines / text in front of every label (optional).
     Returns the drawn lines and texts (so that they can be removed again).
     """
@@ -47,6 +42,7 @@ def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
         for ax in axes:
             artists.append(ax.axvline(m["t_sync"], color=colour, linestyle=":", linewidth=1.5))
         if label_ax is not None:
+            # x in data coordinates, y = 0.98 of the axes height (get_xaxis_transform)
             artists.append(label_ax.text(m["t_sync"], 0.98, " " + prefix + m["label"],
                                          transform=label_ax.get_xaxis_transform(), rotation=90,
                                          va="top", ha="right", fontsize=8, color=colour,
@@ -55,7 +51,10 @@ def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
 
 
 def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
-    """Velocity (large), position and forward acceleration of a StartAnalysis r."""
+    """Velocity (large), position and forward acceleration of a StartAnalysis r.
+
+    Used by the Analysis tab and page 3 of the PDF. Draws into three existing axes.
+    """
     # ---- velocity over time (main plot) ----------------------------------------
     ax_vel.plot(r.t_video, r.v_video, color="tab:orange", linewidth=2,
                 label="velocity (video)")
@@ -78,6 +77,7 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     ax_acc.set_ylabel("a [m/s²]")
     ax_acc.set_xlabel("synchronized time [s]")
 
+    # ---- lines and areas in all three plots (legend entry only once) -----------
     axes = (ax_vel, ax_pos, ax_acc)
     for ax in axes:
         ax.grid(True, alpha=0.3)
@@ -101,7 +101,8 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     start = max(r.t_imu[0], r.t_video[0], PLOT_RANGE_S[0])
     end = min(r.t_imu[-1], r.t_video[-1], PLOT_RANGE_S[1])
     if start < end:
-        ax_acc.set_xlim(start, end)
+        ax_acc.set_xlim(start, end)          # sharex: applies to all three plots
+        # y range only from the values inside the shown time range (+ 10 % margin)
         for ax, t, values in ((ax_vel, r.t_video, r.v_video), (ax_acc, r.t_imu, r.a_forward)):
             inside = (t >= start) & (t <= end) & np.isfinite(values)
             if inside.any():
@@ -120,7 +121,7 @@ def imu_forward_signal(imu):
                 time of the biggest forward acceleration [s],
                 time of the maximum extension [s] or None if it is not found)
     Both times on the IMU clock (uses forward_acceleration, detect_imu_peak and
-    detect_imu_event from Julius).
+    detect_imu_event of event_detection/imu.py).
     """
     imu_dict = {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
     try:
@@ -144,6 +145,7 @@ def plot_time_shift(measurement):
     """
     Plot time = t_sync - shift. The plot time starts at 0 at the start of the
     interesting part (shortly before the sled moves), like in the GUI.
+    Returns the shift [s].
     """
     start, _end = movement_time_range(measurement.video_t_sync, measurement.video.x,
                                       measurement.imu_t_sync)
@@ -155,20 +157,23 @@ def draw_signals(fig, measurement, markers=(), view=None):
     The synchronized signals exactly like the Measurement tab of the GUI:
     same time axis (starts at 0), same event lines, only the plots and signals
     that are switched on in view (see DEFAULT_PLOT_VIEW).
+    Used for page 2 of the PDF.
     """
     view = DEFAULT_PLOT_VIEW if view is None else view
     video, imu = measurement.video, measurement.imu
+    # synchronized time -> plot time (starts at 0), like in the Measurement tab
     shift = plot_time_shift(measurement)
     t_v = measurement.video_t_sync - shift
     t_i = measurement.imu_t_sync - shift
     _start, end = movement_time_range(measurement.video_t_sync, video.x, measurement.imu_t_sync)
 
     a_forward, t_peak, _t_extension = imu_forward_signal(imu)
-    t_peak_plot = t_peak - measurement.t_imu_event - shift
+    t_peak_plot = t_peak - measurement.t_imu_event - shift      # IMU clock -> plot time
     events = [(-shift, f"t₀ sync event ({-shift:.2f} s)", "red", "--"),
               (t_peak_plot, f"max. acceleration {a_forward.max():.1f} m/s² ({t_peak_plot:.2f} s)",
                "darkorange", "-.")]
 
+    # (key, time axis, signals as columns, signal names, y label) - only the shown plots
     plots = [("camera", t_v, np.column_stack([video.x, video.y]), ("x", "y"), "position [m]"),
              ("acc", t_i, np.column_stack([a_forward, imu.acc[:, 1], imu.acc[:, 2]]),
               (ACC_FORWARD_NAME, "a_y", "a_z"), "acceleration [m/s²]"),
@@ -198,32 +203,44 @@ def draw_signals(fig, measurement, markers=(), view=None):
 # PDF report
 # =============================================================================
 def _overview_page(measurement, result, markers, info):
+    """Page 1: title, files, event times, sync check, warnings, key figures table, marker list."""
     fig = Figure(figsize=A4_LANDSCAPE)
     fig.text(0.05, 0.94, f"Luge start measurement: {info.get('name', '')}",
              fontsize=18, weight="bold")
     lines = [
         f"Saved: {info.get('saved_at', '')}",
-        f"Video file: {info.get('source_video') or '–'}",
-        f"IMU file: {info.get('source_imu') or '–'}",
+        # only the file names: full paths are long and depend on the computer
+        f"Video file: {Path(info['source_video']).name if info.get('source_video') else '–'}",
+        f"IMU file: {Path(info['source_imu']).name if info.get('source_imu') else '–'}",
         "",
         f"Maximum extension on the video clock: {measurement.t_video_event:.3f} s",
         f"Maximum extension on the IMU clock: {measurement.t_imu_event:.3f} s",
-        f"Clock offset IMU − video: {measurement.offset:.3f} s",
     ]
+    # sync check computed again, the same way as in the GUI (check_measurement)
+    check = check_measurement(measurement)
+    if np.isfinite(check["correlation"]) and np.isfinite(check["lag"]):
+        lines.append(f"Sync check: correlation {check['correlation']:.2f}, "
+                     f"best shift {check['lag']:+.2f} s")
+    else:
+        lines.append("Sync check: could not be computed (too little common data)")
+    if check["warning"]:
+        lines.append(f"Sync check warning: {check['warning']}")
     for warning in info.get("sync_warnings", []):
-        lines.append(f"Warning: {warning}")
+        if not warning.startswith(SYNC_CHECK_WARNING_STARTS):
+            lines.append(f"Warning: {warning}")
+    # long lines (paths, warnings) are shortened so they fit on the page
     lines = [textwrap.shorten(line, 150, placeholder=" ...") for line in lines]
     fig.text(0.05, 0.88, "\n".join(lines), fontsize=9, va="top", family="monospace")
 
     # key figures as a table, one grey title row per group
-    ax = fig.add_axes([0.05, 0.10, 0.6, 0.58])
+    ax = fig.add_axes([0.05, 0.10, 0.6, 0.58])    # [left, bottom, width, height] of the page
     ax.axis("off")
     ax.set_title("Key figures", loc="left", fontsize=12, weight="bold")
     cells, group_rows = [], []
     for title, rows in key_figure_groups(result):
         group_rows.append(len(cells) + 1)          # +1: the header row of the table
         cells.append([textwrap.shorten(title, 75, placeholder=" ..."), "", "", ""])
-        cells += [[textwrap.shorten(q, 75, placeholder=" ..."), format_value(v, u), u, s]
+        cells += [[textwrap.shorten(q, 75, placeholder=" ..."), format_value(v, u, q), u, s]
                   for q, v, u, s in rows]
     table = ax.table(cellText=cells, colLabels=["Quantity", "Value", "Unit", "Source"],
                      colWidths=[0.56, 0.26, 0.09, 0.09], loc="upper left", cellLoc="left")
@@ -276,31 +293,41 @@ def _frames_page(measurement, markers, video_path):
             capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
             ok, frame = capture.read()
             if ok:
-                ax.imshow(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                ax.imshow(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))       # OpenCV BGR -> RGB
             ax.set_title(f"t = {t_sync - shift:.2f} s   {label}", fontsize=10)
         for ax in axes:
-            ax.axis("off")
+            ax.axis("off")                       # also hides the unused empty axes
     finally:
         capture.release()
     return fig
 
 
 def write_report(pdf_path, measurement, markers=(), info=None, video_path=None):
-    """Write the PDF report of a SynchronizedMeasurement to pdf_path."""
+    """Write the PDF report of a SynchronizedMeasurement to pdf_path.
+
+    markers     list of {"t_sync", "label"}
+    info        dictionary with name, date, source files, warnings, plot_view (see storage.py)
+    video_path  video file for page 4 (None = page 4 is left out)
+    Returns pdf_path.
+    """
     info = info or {}
     result = analyze_start(measurement)
 
+    # page 1: overview
     pages = [_overview_page(measurement, result, markers, info)]
 
+    # page 2: signals like in the Measurement tab
     fig = Figure(figsize=A4_LANDSCAPE, layout="constrained")
     draw_signals(fig, measurement, markers, view=info.get("plot_view"))
     pages.append(fig)
 
+    # page 3: analysis plots like in the Analysis tab
     fig = Figure(figsize=A4_LANDSCAPE, layout="constrained")
     axes = fig.subplots(3, 1, sharex=True, gridspec_kw={"height_ratios": [2.2, 1, 1]})
     draw_analysis(*axes, result, markers)
     pages.append(fig)
 
+    # page 4: video frames (only if there is a video)
     frames = _frames_page(measurement, markers, video_path)
     if frames is not None:
         pages.append(frames)

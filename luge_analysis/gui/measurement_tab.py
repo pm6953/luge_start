@@ -1,23 +1,5 @@
 """
-measurement_tab.py                Owner: Pia
-==================
-
-The "Measurement" tab: video player + the synchronized signals on one time axis,
-markers, the sync check of Ines and a short explanation of t₀.
-
-The plots show ONLY what the other modules deliver:
-    Camera                x, y                 from track_video           (Ines)
-    Acceleration          a_x (forward)        from forward_acceleration  (Julius)
-                          a_y, a_z [m/s²]      from filter_imu_csv        (Julius)
-    Angular velocity      ω_x, ω_y, ω_z [°/s]  from filter_imu_csv        (Julius)
-Event lines in every plot: t₀ = sync event (red), biggest forward acceleration
-(orange, detect_imu_peak from Julius).
-t₀ = maximum extension: the rearmost point of the sled, where it stops moving backward
-and starts moving forward. Video and IMU are shifted so that t₀ is the same moment
-(explained in the tab, T0_NOTE).
-The sync check label only SHOWS Ines' check_synchronization (no own limits in the GUI).
-Each plot can be switched on / off with the checkbox in its group title, each
-signal with its own checkbox. At the start only x and a_x are shown.
+measurement_tab.py - "Measurement" tab: video and the synchronized signals on one time axis, with markers.
 """
 
 import tkinter as tk
@@ -34,20 +16,23 @@ from .widgets import PlotStack, Timeline, VideoPlayer
 # =============================================================================
 # "Measurement" tab
 # =============================================================================
+# Explanation of t₀ shown above the plots
 T0_NOTE = (
     "ℹ t₀ (red dashed line) = maximum extension: the rearmost point of the sled, where it "
     "stops moving backward and starts moving forward (velocity = 0).  "
-    "How video and IMU are aligned: t₀ is found in the video (rearmost marker position x, Ines) "
-    "and in the IMU (forward velocity changes from − to +, Julius), then refined by matching "
-    "the video and IMU velocity before t₀ (Ines). Both clocks are shifted so that t₀ is the "
+    "How video and IMU are aligned: t₀ is found in the video (rearmost marker position x) "
+    "and in the IMU (forward velocity changes from − to +), then refined by matching "
+    "the video and IMU velocity before t₀. Both clocks are shifted so that t₀ is the "
     "same moment.  The time axis starts at 0 shortly before the movement, so t₀ is not at 0.")
 
 class MeasurementTab(ttk.Frame):
     """Video player + plots of the loaded measurement on a common time axis, markers."""
 
     def __init__(self, parent):
+        """Build the empty tab inside `parent` (the ttk.Notebook of the main window)."""
         super().__init__(parent)
 
+        # Two columns: left video (40 %), right plots (60 %)
         content = ttk.Frame(self)
         content.pack(fill="both", expand=True)
         content.columnconfigure(0, weight=4)
@@ -60,8 +45,8 @@ class MeasurementTab(ttk.Frame):
         #   plot time = t_sync  - sync_shift   (t_sync: event = 0, used for markers / saving)
         self.video_shift = 0.0
         self.sync_shift = 0.0
-        self.current_video = None
-        self.current_measurement = None
+        self.current_video = None              # VideoTrack that is shown (None = no video)
+        self.current_measurement = None        # SynchronizedMeasurement (None = not synchronized)
         self.last_data = (None, None, None)    # (video, imu, measurement) of the last show()
 
         # ---- video player + time slider / Play / Stop / speed ----------------------
@@ -94,10 +79,11 @@ class MeasurementTab(ttk.Frame):
         # ---- plots (notebook step 5) -------------------------------------------
         graph_panel = ttk.Frame(content)
         graph_panel.grid(row=0, column=1, sticky="nsew")
+        # a plot switched on / off -> draw everything again with the last data
         self.stack = PlotStack(graph_panel, on_layout_changed=lambda: self.show(*self.last_data),
                                on_seek=self.timeline.seek)
 
-        # ---- sync check: do video and IMU fit together? (green / orange / red) --
+        # ---- sync check: do video and IMU fit together? (green / orange / grey) --
         self.sync_label = tk.Label(graph_panel, anchor="w", padx=8, pady=3)
         self.sync_label.pack(fill="x", pady=(6, 0))
         self.set_sync_check(None)
@@ -127,18 +113,22 @@ class MeasurementTab(ttk.Frame):
     # Video
     # -------------------------------------------------------------------------
     def set_video(self, path, video=None):
-        """Open a video for playback, or show a placeholder when there is no file."""
+        """Open a video for playback, or show a placeholder when there is no file.
+
+        video: the VideoTrack of this file; its time axis is used for the frames.
+        """
         self.timeline.stop()
         self.player.open(path, t=video.t if video is not None else None)
 
     def close_video(self):
+        """Stop playing and release the video file (when the program is closed)."""
         self.timeline.stop()
         self.player.close()
 
     def _on_time(self, t_plot):
         """The timeline moved: video frame, cursor in the plots, text above the slider."""
         if self.current_video is not None:
-            self.player.show_time(t_plot + self.video_shift)
+            self.player.show_time(t_plot + self.video_shift)      # plot time -> video clock
         self.stack.cursor.move(t_plot)
         if self.player.frame_count:
             self.timeline.text.set(f"Frame {self.player.current_frame + 1} / "
@@ -157,6 +147,7 @@ class MeasurementTab(ttk.Frame):
             measurement  SynchronizedMeasurement -> common time axis, sync event marked
             otherwise    the single loaded VideoTrack / ImuData on its own clock
         """
+        # same objects as last time (e.g. a plot was only switched on / off)?
         same_data = all(a is b for a, b in zip((video, imu, measurement), self.last_data))
         self.last_data = (video, imu, measurement)
         # ---- plot time: every plot starts at t = 0 ------------------------------
@@ -188,6 +179,7 @@ class MeasurementTab(ttk.Frame):
         #   orange dash-dot biggest forward acceleration (IMU)
         # Synchronized: both are on the common time axis -> shown in EVERY plot.
         # Not synchronized: only the IMU events, only in the IMU plots (IMU clock).
+        # Each event: (time on the plot axis [s], legend text, colour, line style)
         all_events = []       # shown in every plot
         imu_events = []       # shown only in the IMU plots
         a_forward = None
@@ -209,13 +201,14 @@ class MeasurementTab(ttk.Frame):
         imu_plot_events = all_events + imu_events
 
         # ---- plot 1: x, y from the video tracking -------------------------------
+        # a "run" = (time axis, signals as columns, run label, colour) - see SignalPlot.draw
         camera_runs = ([(t_video, np.column_stack([video.x, video.y]), None, None)]
                        if video is not None else [])
         self.stack.camera.draw(camera_runs, "No video loaded", events=all_events)
 
         # ---- plot 2: acceleration ------------------------------------------------
-        # a_x = forward acceleration with the rest offset removed (forward_acceleration
-        # from Julius, the same signal as for the event detection); a_y, a_z filtered as loaded
+        # a_x = forward acceleration with the rest offset removed (forward_acceleration,
+        # the same signal as for the event detection); a_y, a_z filtered as loaded
         acc_runs, gyro_runs = [], []
         if imu is not None:
             acc_runs = [(t_imu, np.column_stack([a_forward, imu.acc[:, 1], imu.acc[:, 2]]),
@@ -288,12 +281,14 @@ class MeasurementTab(ttk.Frame):
             initialvalue="1st push", parent=self)
         if not label:             # cancelled or empty
             return
+        # stored on the synchronized axis (t_sync), so it stays right when the plot range changes
         self.markers.append({"t_sync": round(t_plot + self.sync_shift, 4),
                              "label": label.strip()})
         self.markers.sort(key=lambda m: m["t_sync"])
         self._markers_changed()
 
     def delete_marker(self):
+        """Delete the marker that is selected in the list."""
         selection = self.marker_list.curselection()
         if not selection:
             messagebox.showinfo("Delete marker", "Select a marker in the list first.")
@@ -314,6 +309,7 @@ class MeasurementTab(ttk.Frame):
             self.marker_list.insert("end", f"{m['t_sync'] - self.sync_shift:.2f} s   {m['label']}")
 
     def _markers_changed(self, notify=True):
+        """Update list and plots; notify=True also tells the main window (Analysis tab)."""
         self._fill_marker_list()
         self._draw_markers()
         self.stack.canvas.draw_idle()

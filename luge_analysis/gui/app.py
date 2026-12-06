@@ -1,9 +1,5 @@
 """
-app.py                            Owner: Pia
-======
-
-Main window: Recording list, Load data, Save measurement, Live recording,
-Open video / IMU CSV, the tabs and the status line. Start with  python main.py.
+app.py - main window: Recording list, load / save buttons, tabs and status line.
 """
 
 import os
@@ -23,8 +19,10 @@ from .measurement_tab import MeasurementTab
 # Main window
 # =============================================================================
 class LugeStartApp:
+    """Builds the main window and holds the currently loaded data."""
 
     def __init__(self, window):
+        """Create all widgets of the main window inside the Tk window `window`."""
         self.window = window
         self.window.title(config.WINDOW_TITLE)
         self.window.geometry(config.WINDOW_SIZE)
@@ -51,10 +49,10 @@ class LugeStartApp:
         # ---- row of buttons ----------------------------------------------------
         button_row = tk.Frame(window)
         button_row.pack(fill="x", padx=10, pady=10)
-        # Recordings from the data folder and saved measurements -> "Load data"
         tk.Label(button_row, text="Recording:").pack(side="left")
         self.recordings = {}       # label in the list -> ("raw", files) or ("saved", folder)
         self.recording_choice = tk.StringVar()
+        # postcommand: the list is read again every time it is opened (new files appear)
         self.recording_box = ttk.Combobox(button_row, textvariable=self.recording_choice,
                                           state="readonly", width=38,
                                           postcommand=self.refresh_recording_list)
@@ -63,10 +61,8 @@ class LugeStartApp:
         tk.Button(button_row, text="Save measurement",
                   command=self.save_measurement).pack(side="left", padx=(10, 0))
         self.refresh_recording_list()
-        # Single files from anywhere on the computer
         tk.Button(button_row, text="Open IMU CSV", command=self.open_imu).pack(side="right")
         tk.Button(button_row, text="Open video", command=self.open_video).pack(side="right", padx=10)
-        # Record a new video with the camera (markers shown live) -> data/video/<name>.mp4
         tk.Button(button_row, text="● Live recording",
                   command=self.open_live_recording).pack(side="right", padx=(0, 10))
         self.live_window = None
@@ -86,9 +82,11 @@ class LugeStartApp:
         notebook.add(self.analysis_tab, text="Analysis")
         # markers are drawn in the Analysis plots as well
         self.measurement_tab.on_markers_changed = self.refresh_analysis
+        # closing the window (X) -> close(): release the video files first
         self.window.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
+        """Close the program: live window, video files, then the main window."""
         if self.live_window is not None and self.live_window.winfo_exists():
             self.live_window.close()
             if self.live_window.winfo_exists():     # recording still running, user said no
@@ -110,7 +108,7 @@ class LugeStartApp:
     def live_video_saved(self, path):
         """
         A live recording was saved: it is chosen in the Recording list, so that
-        "Load data" analyses it like every other recording (video tracking of Ines).
+        "Load data" analyses it like every other recording (normal video tracking).
         """
         self.refresh_recording_list()
         name = os.path.splitext(os.path.basename(path))[0]
@@ -123,6 +121,12 @@ class LugeStartApp:
                                         f" (IMU file: data/imu/{name}.csv)"))
 
     def open_video(self, path=None, update=True):
+        """Load a video and track the markers ("Open video" button or from the Recording list).
+
+        path    None = ask with a file dialog
+        update  True = synchronize and redraw right away (False when the IMU file follows)
+        Returns True if the video was loaded.
+        """
         if path is None:
             path = filedialog.askopenfilename(title="Open video",
                                               initialdir=config.VIDEO_FOLDER,
@@ -131,6 +135,7 @@ class LugeStartApp:
             if not path:          # user pressed "Cancel"
                 return False
         try:
+            # the tracking takes a while: show_progress writes the progress into the status line
             video = load_video(path, progress_callback=self.show_progress)
             self.measurement_tab.set_video(path, video)
         except Exception as error:
@@ -149,11 +154,17 @@ class LugeStartApp:
         return True
 
     def open_imu(self, path=None, update=True):
+        """Load an IMU CSV file ("Open IMU CSV" button or from the Recording list).
+
+        path    None = ask with a file dialog
+        update  True = synchronize and redraw right away
+        Returns True if the file was loaded.
+        """
         if path is None:
             path = filedialog.askopenfilename(title="Open IMU CSV",
                                               initialdir=config.IMU_FOLDER,
                                               filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
-            if not path:
+            if not path:          # user pressed "Cancel"
                 return False
         try:
             self.imu = load_imu(path)
@@ -190,7 +201,6 @@ class LugeStartApp:
             return
         kind, source = self.recordings[label]
 
-        # Forget the previous recording completely
         self.video = self.imu = None
         self.measurement = None
         self.video_path = self.imu_path = None
@@ -201,7 +211,8 @@ class LugeStartApp:
             self.load_saved(source)
             return
 
-        name = label.split(" ")[0]
+        # Raw files: load video and IMU first, then synchronize once (update=False)
+        name = label.split(" ")[0]          # the label may end with "(video only)" etc.
         loaded = []
         if source["video"] is not None and self.open_video(source["video"], update=False):
             loaded.append(os.path.basename(source["video"]))
@@ -228,7 +239,7 @@ class LugeStartApp:
         self.recording_name = info.get("name", "measurement")
         self.sync_warnings = list(info.get("sync_warnings", []))
         self.sync_error = None
-        # always run Ines' check again (it takes only milliseconds): the result saved in the
+        # always run the sync check again (it takes only milliseconds): the result saved in the
         # file may come from an older version of the check
         self.sync_check = check_measurement(measurement)
         self.measurement_tab.set_markers(markers)
@@ -246,11 +257,12 @@ class LugeStartApp:
             return
         name = simpledialog.askstring("Save measurement", "Name of the measurement:",
                                       initialvalue=self.recording_name, parent=self.window)
-        if not name:
+        if not name:              # cancelled or empty
             return
         self.status.set("Saving (copying the video) ...")
-        self.window.update()
+        self.window.update()      # show the text before the (slow) copying starts
         try:
+            # extra_info is stored in data.npz and shown in the report
             folder = storage.save_measurement(
                 config.SAVED_FOLDER, name, self.measurement,
                 video_path=self.video_path, markers=self.measurement_tab.markers,
@@ -278,7 +290,7 @@ class LugeStartApp:
 
     def show_progress(self, frame, n_frames):
         """Called by the video tracking for every frame -> show the progress."""
-        if frame % 10 == 0:
+        if frame % 10 == 0:        # only every 10th frame, redrawing the window takes time
             self.status.set(f"Tracking marker ... frame {frame} / {n_frames}")
             self.window.update()   # redraw the window so that the text is visible
 
@@ -287,6 +299,7 @@ class LugeStartApp:
     # -------------------------------------------------------------------------
     def update_measurement(self):
         """Synchronize if video AND IMU are loaded, then plot."""
+        # the result of an earlier synchronization is no longer valid
         self.measurement = None
         self.sync_warnings = []
         self.sync_error = None
@@ -318,13 +331,11 @@ class LugeStartApp:
             return
         self.measurement_tab.set_sync_check(self.sync_check if self.measurement else None)
         self.refresh_analysis()
-        m = self.measurement
-        if m is not None:
-            text = (f"Max extension: video t = {m.t_video_event:.3f} s, "
-                    f"IMU t = {m.t_imu_event:.3f} s  ->  offset = {m.offset:.3f} s")
+        # Event times and offset are not shown: the sync check above the plots already says
+        # whether video and IMU fit (the values are in report.pdf). Only warnings are shown.
+        if self.measurement is not None:
             if self.sync_warnings:
-                text += "   |   Warning: " + " ".join(self.sync_warnings)
-            self.status.set(text)
+                self.status.set("Warning: " + " ".join(self.sync_warnings))
         elif self.sync_error is not None:
             self.status.set(f"Not synchronized ({self.sync_error}) - "
                             "video and IMU are shown on their own clocks.")
@@ -337,6 +348,7 @@ class LugeStartApp:
 
 
 def run_app():
+    """Create the Tk window, build the GUI in it and run until the window is closed."""
     window = tk.Tk()
     LugeStartApp(window)
     window.mainloop()   # keeps the window open (notebook step 1)

@@ -1,28 +1,20 @@
 """
-config.py
-=========
-
-All settings of the project in one place.
-If your recording looks different (other marker size, other CSV column
-names, sensor mounted differently, ...) you only have to change this file.
-
-Everyone changes only their own section:
-    Video / marker  -> Ines
-    IMU             -> Julius
-    GUI             -> Pia
+config.py - all settings of the project (video / marker, IMU, GUI) in one place.
 """
 
 import cv2
 
 # -----------------------------------------------------------------------------
 # Video / ArUco marker  (same marker as in lecture notebook 01: marker_42.png)
-# Owner: Ines
 # -----------------------------------------------------------------------------
+# Marker A: the ArUco dictionary it was printed from and its ID inside that dictionary
 ARUCO_DICTIONARY = cv2.aruco.DICT_6X6_250
 MARKER_ID = 42
 
 # Real side length of the printed markers (black square) in metres. BOTH markers
-# must have this size. Used to convert pixels into metres. Measure your print with a ruler!
+# must have this size. It is used to convert pixels into metres:
+#     metres per pixel = MARKER_LENGTH_M / marker size in the image [px]
+# Measure your print with a ruler - a wrong value scales every position and velocity!
 MARKER_LENGTH_M = 0.11
 
 # Direction of travel in the video. This makes "forward" always positive in the x signal.
@@ -34,22 +26,24 @@ MARKER_LENGTH_M = 0.11
 # If this is wrong, the "maximum extension" is found at the most FORWARD point instead.
 VIDEO_FORWARD_SIGN = None
 
-# Automatic direction detection: a change of direction counts only if the sled moves
+# Automatic direction detection: a change of direction only counts if the sled moves
 # back by more than VIDEO_FORWARD_TURN_M [m] (smaller wiggles are noise). If the last
-# movement is shorter than VIDEO_FORWARD_MIN_MOVEMENT_M [m], a warning is shown.
+# movement is shorter than VIDEO_FORWARD_MIN_MOVEMENT_M [m], a warning is shown,
+# because the detected direction may then be wrong.
 VIDEO_FORWARD_TURN_M = 0.05
 VIDEO_FORWARD_MIN_MOVEMENT_M = 0.10
 
 # TWO different markers of the SAME size are glued to the sled, a fixed distance
-# apart. If one of them is hidden, the other one still gives the sled position.
+# apart. If one of them is hidden (arm, body, glare), the other one still gives the
+# sled position.
 #   Marker A = marker_42.png : ID 42,  dictionary DICT_6X6_250      (ARUCO_DICTIONARY / MARKER_ID above)
 #   Marker B = marker.png    : ID 100, dictionary DICT_ARUCO_ORIGINAL
 # The two images come from DIFFERENT ArUco dictionaries, so the video is searched
 # once per dictionary. (If you print two markers of the same dictionary, put the same
 # dictionary here.) The markers are told apart by their ID.
 # TWO COPIES OF THE SAME MARKER (e.g. the test videos with two marker_42.png): set B to the
-# same dictionary and ID as A. The two copies are then told apart by their position.
-
+# same dictionary and ID as A (the commented lines below). The two copies are then told
+# apart by their position.
 MARKER_B_DICTIONARY = cv2.aruco.DICT_ARUCO_ORIGINAL
 MARKER_B_ID = 100
 # MARKER_B_DICTIONARY = cv2.aruco.DICT_6X6_250
@@ -96,7 +90,8 @@ VIDEO_FALLBACK_FPS = 60.0
 # filled by linear interpolation. Longer gaps stay NaN ("no data").
 VIDEO_MAX_GAP_S = 0.20
 
-# x and y are measured relative to the median of the first N frames with marker.
+# x and y are measured relative to the median of the first N frames with a marker
+# (= start position of the sled, x = 0, y = 0).
 VIDEO_ORIGIN_N_FRAMES = 10
 
 # --- shown time range (GUI measurement plots and PDF report) ---
@@ -135,7 +130,6 @@ IMU_VELOCITY_HIGHPASS_HZ = 0.05
 
 # -----------------------------------------------------------------------------
 # IMU CSV file
-# Owner: Julius
 # -----------------------------------------------------------------------------
 # Names of the columns in the CSV file. Change the right-hand side so that it
 # matches the header of YOUR file, e.g. "Acceleration x (m/s^2)" for phyphox.
@@ -165,14 +159,16 @@ IMU_REST_DURATION_S = 1.0
 
 # -----------------------------------------------------------------------------
 # GUI
-# Owner: Pia
 # -----------------------------------------------------------------------------
-WINDOW_TITLE = "Luge Start Measurement"
-WINDOW_SIZE = "1100x800"   # width x height in pixels
+WINDOW_TITLE = "Luge Start Measurement"   # text in the title bar of the main window
+WINDOW_SIZE = "1100x800"                  # width x height in pixels (if it cannot be maximized)
 
 # data/ holds ONLY the input files (shown in the "Recording" list of the GUI).
 # A video and an IMU file with the same name belong together, e.g.
 #   data/video/test_1.mp4  +  data/imu/test_1.csv
+# The paths are built from the location of this file, so the program works no matter
+# from which folder it is started. (os is imported as _os so that it is not mistaken
+# for a setting when other modules use config.<NAME>.)
 import os as _os
 PROJECT_FOLDER = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 DATA_FOLDER = _os.path.join(PROJECT_FOLDER, "data")
