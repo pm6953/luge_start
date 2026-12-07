@@ -153,15 +153,18 @@ def find_recordings():
     """
     Saved recordings in the data folders, matched by file name:
         data/video/test_1.mp4  +  data/imu/test_1.csv  ->  "test_1"
+    Upper / lower case does not matter for the matching (Test_13.mp4 + test_13.csv belong
+    together); the name shown is the stem of the IMU file, or of the video if there is no IMU file.
     The raw IMU CSV is preferred (it is filtered when loading); if only
     test_1_filtered.csv exists, that one is used.
     Returns {name: {"video": path or None, "imu": path or None}}, sorted by name.
+    The paths are the real file names (not changed).
     """
-    recordings = {}
+    recordings = {}      # stem in lower case -> {"name": shown name, "video": path, "imu": path}
 
     def entry(name):
         """The entry of this recording name (created empty if it does not exist yet)."""
-        return recordings.setdefault(name, {"video": None, "imu": None})
+        return recordings.setdefault(name.lower(), {"name": name, "video": None, "imu": None})
 
     if os.path.isdir(config.VIDEO_FOLDER):
         for file in os.listdir(config.VIDEO_FOLDER):
@@ -175,19 +178,22 @@ def find_recordings():
         for file in files:
             name = os.path.splitext(file)[0]
             path = os.path.join(config.IMU_FOLDER, file)
-            if name.endswith("_filtered"):
+            if name.lower().endswith("_filtered"):
                 name = name[:-len("_filtered")]
                 if entry(name)["imu"] is None:      # only if there is no raw file
                     entry(name)["imu"] = path
+                    entry(name)["name"] = name      # shown name: the IMU file's stem
             else:
                 entry(name)["imu"] = path           # the raw file always wins
+                entry(name)["name"] = name
 
     def sort_key(name):
         """Sort by prefix and NUMBER, so that test_2 comes before test_10."""
         prefix, _, number = name.rpartition("_")
         return (prefix, int(number)) if number.isdigit() else (name, -1)
 
-    return {name: recordings[name] for name in sorted(recordings, key=sort_key)}
+    found = {r["name"]: {"video": r["video"], "imu": r["imu"]} for r in recordings.values()}
+    return {name: found[name] for name in sorted(found, key=sort_key)}
 
 
 def recording_label(name, files):
