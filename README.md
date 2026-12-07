@@ -32,7 +32,7 @@ python main.py
 ```
 
 1. Put the recordings into `data/`: a video and an IMU file with the SAME name belong together,
-   e.g. `data/video/test_7.mp4` + `data/imu/test_7.csv`.
+   e.g. `data/video/test_7.mp4` + `data/imu/test_7.csv` (upper / lower case in the file names does not matter).
    (Or record a new video with **● Live recording**: the markers are shown live and the video is
    saved as `data/video/<name>.mp4` with the measured frame rate.)
 2. Choose the recording in the **Recording** list and press **Load data**
@@ -106,8 +106,8 @@ Every Python file starts with a short description of what it does.
 | `luge_analysis/gui/comparison_tab.py` | Comparison tab: two runs with videos, overlay plot and comparison table; data for the PDF comparison page |
 | `luge_analysis/gui/live_recording.py` | Live recording window: camera picture with live marker check, record button |
 | `luge_analysis/gui/widgets.py` | video player, time slider, plots, cursor |
-| `luge_analysis/gui/data_sources.py` | the only place where the GUI calls the other modules |
-| `luge_analysis/gui/analysis.py` | the 8 key figures (see "Key figures") + tracking-jump check |
+| `luge_analysis/gui/data_sources.py` | loading (video tracking, IMU filtering), synchronization and sync check: the GUI calls these parts of the other modules through it |
+| `luge_analysis/gui/analysis.py` | the 8 key figures (see "Key figures") + tracking-jump check; uses the IMU functions of `event_detection/imu.py` directly |
 | `luge_analysis/gui/storage.py` | "Save measurement": report.pdf + data.npz + video copy per measurement in results/; loads them again |
 | `luge_analysis/gui/report.py` | report.pdf of a saved measurement (incl. the optional comparison page) + plot drawing shared with the GUI |
 | `.gitignore` | `results/` (saved measurements with video copies are too big for git) and `desktop.ini` |
@@ -126,9 +126,9 @@ a_max = max_forward_acceleration(imu)   # [m/s²]: the highest forward accelerat
 # Video and synchronisation (video_tracking.py, event_detection/video.py, synchronization.py)
 video = track_video(video_path, progress_callback=None, debug_video_path=None)   # {"t", "x", "y", ...}  [s, m, m]
 t_video_event = detect_video_event(video)  # [s], video clock
-t_video_event, t_imu_event, offset = synchronize(video, imu_dict)   # adds "t_sync" to both dictionaries
+t_video_event, t_imu_event, offset = synchronize(video, imu)   # both are dictionaries; adds "t_sync" to both
 
-# GUI (gui/data_sources.py): the only place where the GUI calls the modules above
+# GUI (gui/data_sources.py): loading, synchronization and sync check for the GUI
 load_video(path, progress_callback=None)   # video   -> VideoTrack (uses track_video)
 load_imu(path)                             # IMU CSV -> ImuData (uses filter_imu_csv; a *_filtered.csv is read directly)
 synchronize_measurement(video, imu)        # VideoTrack + ImuData -> (SynchronizedMeasurement, warnings, sync check)
@@ -147,7 +147,7 @@ load_measurement(folder)                   # -> (measurement, video_path or None
 write_report(pdf_path, measurement, markers=(), info=None, video_path=None, comparison=None)
 ```
 
-`synchronize` works with dictionaries: `imu_dict` = {"t", "ax", "ay", "az", "gx", "gy", "gz"}
+`synchronize` works with dictionaries: `imu` = {"t", "ax", "ay", "az", "gx", "gy", "gz"}
 (in the GUI built from ImuData by `data_sources._as_dicts`).
 As long as these formats stay the same, each part can be changed independently.
 
@@ -245,34 +245,38 @@ from the current code, this is stated in the notes after them.*
 
 - Terminology: "alpha" in the task is understood by the team as the linear acceleration (a_x, a_y, a_z);
   the angular velocity is ω (ω_x, ω_y, ω_z).
-- Imu is fixed to the luge centre
-- Orientation, right-hand-rule
-    x-Axis: forward in travel-direction
-    y-Axis: points to the left
-    z-Axis: points up
-- Expected accelerations and velocities
-    z = +9,81 m/s^2
-    y = +-0
-    x = 0, negative-positive acceleration 
-        ai-guess: +-5-6 m/s^2 during backward-/forward-movement; 
-        8-9 m/s^2, maximum extension-release
-    - *Note: measured maximum forward acceleration (rest offset removed, 5 Hz low-pass): test_7 3.22 m/s²,
-      test_9 1.47 m/s², test_11 1.95 m/s² (range 1.47–3.22 m/s²).*
-- 6 channels, ax, ay, az, ωx, ωy, ωz
-    ax most important one!
+- The IMU is fixed to the centre of the luge.
+- Orientation (right-hand rule):
+  - x-axis: forward in travel direction
+  - y-axis: points to the left
+  - z-axis: points up
+- Expected accelerations (initial estimate before the measurements; the values for x are an AI guess):
+  - z = +9.81 m/s²
+  - y = ±0
+  - x = 0 at rest; about ±5–6 m/s² during the backward / forward movement; 8–9 m/s² at the release from the
+    maximum extension
+  - *Note: measured maximum forward acceleration (rest offset removed, 5 Hz low-pass): test_7 3.22 m/s²,
+    test_9 1.47 m/s², test_11 1.95 m/s² (range 1.47–3.22 m/s²), much lower than the initial estimate.*
+- 6 channels: ax, ay, az, ωx, ωy, ωz. ax is the most important one.
+
 ### CSV file (Xsens DOT)
 Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
-- Sensor: Xsens DOT, recording mode at 60Hz (range ±16 g, ±2000 °/s -> no clipping expected).
+- Sensor: Xsens DOT, recording mode at 60 Hz (range ±16 g, ±2000 °/s -> no clipping expected).
 - Columns used: SampleTimeFine (time), Acc_X/Y/Z [m/s²], Gyr_X/Y/Z.
   Everything else (Euler, quaternions, FreeAcc, magnetometer) is ignored.
 - Time: SampleTimeFine in µs -> IMU_TIME_TO_SECONDS = 1e-6.
   - *Note: `IMU_TIME_TO_SECONDS` in `config.py` is currently not used; the factor 1e-6 is built into
     `imu_processing.filter_imu_csv` (see "Open points").*
-- Gyro unit: °/s (Xsens DOT "rate quantities" export, confirmed by the manual and the test data: in test_7, test_9 and test_11 the mean |ω| per axis at rest (the first `IMU_REST_DURATION_S` = 1.0 s) is 0.4–2.6 °/s, the maximum over the recording 6.7 °/s (test_11), 21.0 °/s (test_9) and 43.0 °/s (test_7)). No conversion in the code. Metadata lines above the header are skipped by read_xsens_csv.
-### Drift & Noise
-- low pass filter- Butterworth with around 10-20Hz cutoff
+- Gyro unit: °/s (Xsens DOT "rate quantities" export, confirmed by the manual and the test data). No conversion
+  in the code. Metadata lines above the header are skipped by `read_xsens_csv`.
+  - Measured in test_7, test_9 and test_11: the mean |ω| per axis at rest (the first `IMU_REST_DURATION_S` = 1.0 s)
+    is 0.4–2.6 °/s; the maximum over the recording is 6.7 °/s (test_11), 21.0 °/s (test_9) and 43.0 °/s (test_7).
+
+### Drift & noise
+- low-pass filter: Butterworth with around 10–20 Hz cutoff
   - *Note: the code uses 5 Hz: `cutoff_hz=5` (4th order, `filtfilt`) in `imu_processing.filter_imu_csv`.*
 - use filtfilt
+
 ### How do you detect the maximum extension, and how reliable is it?
 - Maximum extension = end of the compression: arms fully stretched forward, sled at its REARMOST position.
   There the sled stops moving backward and starts moving forward -> velocity v = 0, NOT a = 0.
@@ -342,9 +346,11 @@ Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
 ## GUI
 - Built with the building blocks of lecture notebook `02_Tkinter_GUI.ipynb` (tk.Tk, Buttons, StringVar /
   BooleanVar, matplotlib in Tkinter, ttk.Notebook, filedialog).
-- The GUI only calls the other modules through `gui/data_sources.py` and only works with the types of
-  `models.py`. It does not judge the synchronization itself: the sync check label only shows the
-  result of `check_synchronization`.
+- Loading (video tracking, IMU filtering), synchronization and the sync check go through `gui/data_sources.py`,
+  and the GUI works with the types of `models.py`. `gui/analysis.py` and `gui/report.py` additionally use the IMU
+  functions of `event_detection/imu.py` directly (forward acceleration, event and peak times, maximum). The GUI
+  does not judge the synchronization itself: the sync check label only shows the result of
+  `check_synchronization`.
 - Time axis of the Measurement tab: starts at 0 shortly before the sled moves (`movement_time_range`);
   t₀ (maximum extension) is the red dashed line. The Analysis tab uses the synchronized time (t₀ = 0),
   the Comparison tab as well (plots 0 … 4 s after t₀).
@@ -398,6 +404,11 @@ Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
   start of the pull (`gui/analysis.py`).
 - Pose estimation (optional part of the task) is not implemented.
 
+## Use of AI tools
+
+TODO: state whether AI coding tools were used, according to the course rules (which tools, for what, and
+what the team checked itself).
+
 ## References
 
 - Lecture notebooks: `notebooks/lecture/00_Colored_Marker_Tracking.ipynb`,
@@ -405,8 +416,6 @@ Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
 - Libraries (`requirements.txt`): OpenCV (`opencv-python`, ArUco module `cv2.aruco`), numpy, pandas, scipy,
   matplotlib, pillow; Tkinter (Python standard library)
 - Xsens DOT User Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20User%20Manual.pdf
-
-TODO: state whether AI coding tools were used, according to the course rules.
 
 ## Open points
 
