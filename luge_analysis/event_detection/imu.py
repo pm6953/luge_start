@@ -39,6 +39,11 @@ def detect_imu_peak(imu):
     return float(t[i_event])
 
 
+def max_forward_acceleration(imu):
+    """Return the highest forward acceleration [m/s^2] (offset removed, during the pull)."""
+    return float(np.max(forward_acceleration(imu)))
+
+
 def forward_velocity(imu):
     """Forward velocity [m/s] = integral of the forward acceleration over time (trapezoidal rule),
     WITHOUT the slow drift.
