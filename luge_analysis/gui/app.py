@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from .. import config
 from . import storage
 from .analysis_tab import AnalysisTab
+from .comparison_tab import ComparisonTab
 from .live_recording import LiveRecordingWindow
 from .data_sources import (check_measurement, find_recordings, load_imu, load_video,
                            recording_label, synchronize_measurement)
@@ -80,6 +81,11 @@ class LugeStartApp:
         notebook.add(self.measurement_tab, text="Measurement")
         self.analysis_tab = AnalysisTab(notebook)
         notebook.add(self.analysis_tab, text="Analysis")
+        # [current] in the Comparison tab = the measurement loaded here (the same object)
+        self.comparison_tab = ComparisonTab(
+            notebook, get_current=lambda: (self.measurement, self.sync_check, self.recording_name,
+                                           self.video_path))
+        notebook.add(self.comparison_tab, text="Comparison")
         # markers are drawn in the Analysis plots as well
         self.measurement_tab.on_markers_changed = self.refresh_analysis
         # closing the window (X) -> close(): release the video files first
@@ -93,6 +99,7 @@ class LugeStartApp:
                 return
         self.measurement_tab.close_video()
         self.analysis_tab.close_video()
+        self.comparison_tab.close()        # also stops a running computation
         self.window.destroy()
 
     # -------------------------------------------------------------------------
@@ -229,6 +236,12 @@ class LugeStartApp:
             self.measurement_tab.set_video(video_path, measurement.video)
         except Exception as error:
             messagebox.showerror("Load error", f"Could not load the saved measurement:\n{error}")
+            # nothing loaded: the tabs must not keep showing the previous measurement
+            self.video = self.imu = self.measurement = None
+            self.video_path = self.imu_path = self.saved_folder = None
+            self.sync_warnings, self.sync_error, self.sync_check = [], None, None
+            self.refresh_plots()              # empty Measurement and Analysis tab
+            self.analysis_tab.message.set(f"Saved measurement could not be loaded: {error}")
             self.status.set("Saved measurement could not be loaded.")
             return
         self.video, self.imu = measurement.video, measurement.imu
@@ -259,6 +272,8 @@ class LugeStartApp:
                                       initialvalue=self.recording_name, parent=self.window)
         if not name:              # cancelled or empty
             return
+        # the comparison shown in the Comparison tab -> extra last page of report.pdf (only the PDF)
+        comparison, comparison_note = self.comparison_tab.comparison_for_report(self.measurement)
         self.status.set("Saving (copying the video) ...")
         self.window.update()      # show the text before the (slow) copying starts
         try:
@@ -269,15 +284,20 @@ class LugeStartApp:
                 extra_info={"source_video": self.video_path, "source_imu": self.imu_path,
                             "sync_warnings": self.sync_warnings,
                             "sync_check": self.sync_check,
-                            "plot_view": self.measurement_tab.plot_view()})
+                            "plot_view": self.measurement_tab.plot_view()},
+                comparison=comparison)
         except Exception as error:
             messagebox.showerror("Save error", f"Could not save the measurement:\n{error}")
             return
         self.refresh_recording_list()
-        self.status.set(f"Saved: {folder}")
+        self.comparison_tab.refresh_lists()      # the new [saved] run in both lists
+        if comparison_note:
+            self.comparison_tab.show_note(comparison_note)
+        self.status.set(f"Saved: {folder}" + (f"  -  {comparison_note}" if comparison_note else ""))
         report = os.path.join(folder, storage.REPORT_FILE)
         text = (f"Measurement saved in:\n{folder}\n\n"
-                f"{storage.REPORT_FILE}: the report with all key figures and plots\n"
+                f"{storage.REPORT_FILE}: the report with all key figures and plots"
+                + (" + the comparison page" if comparison else "") + "\n"
                 f"{storage.DATA_FILE}: the data, so that the measurement can be opened "
                 "again ('[saved] ...' in the Recording list)\n"
                 f"{storage.VIDEO_FILE}{os.path.splitext(self.video_path or '')[1].lower()}: "

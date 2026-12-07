@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import zipfile
 from datetime import datetime
 
 import numpy as np
@@ -34,7 +35,7 @@ def _safe_name(name):
 
 
 def save_measurement(root_folder, name, measurement, video_path=None, markers=(),
-                     extra_info=None):
+                     extra_info=None, comparison=None):
     """
     Save report.pdf, data.npz and a copy of the video into a new folder inside
     root_folder and return its path.
@@ -42,6 +43,8 @@ def save_measurement(root_folder, name, measurement, video_path=None, markers=()
         video_path   original video file (copied into the folder; None = no video)
         markers      list of {"t_sync": float, "label": str}
         extra_info   dict with more information (e.g. source files, warnings)
+        comparison   data of the Comparison tab: an extra last page in report.pdf (None = no page).
+                     Only in the PDF, not in data.npz (the other run is not saved).
     If something goes wrong, the half-written folder is deleted again.
     """
     now = datetime.now()
@@ -49,7 +52,8 @@ def save_measurement(root_folder, name, measurement, video_path=None, markers=()
     folder = os.path.join(root_folder, f"{_safe_name(name)}_{now:%Y-%m-%d_%H-%M-%S}")
     os.makedirs(folder, exist_ok=False)     # never overwrite an older measurement
     try:
-        _write_measurement(folder, now, name, measurement, video_path, markers, extra_info)
+        _write_measurement(folder, now, name, measurement, video_path, markers, extra_info,
+                           comparison)
     except BaseException:
         # BaseException: also when the program is interrupted (Ctrl+C)
         shutil.rmtree(folder, ignore_errors=True)
@@ -57,7 +61,8 @@ def save_measurement(root_folder, name, measurement, video_path=None, markers=()
     return folder
 
 
-def _write_measurement(folder, now, name, measurement, video_path, markers, extra_info):
+def _write_measurement(folder, now, name, measurement, video_path, markers, extra_info,
+                       comparison=None):
     """Write the three files of a measurement into the (new, empty) folder."""
     # ---- copy of the video (unchanged, so every frame still fits the signals) ----
     video_file = None
@@ -88,7 +93,8 @@ def _write_measurement(folder, now, name, measurement, video_path, markers, extr
 
     # ---- the PDF report (uses the video COPY for the frames page) ----
     write_report(os.path.join(folder, REPORT_FILE), measurement, markers, info,
-                 video_path=os.path.join(folder, video_file) if video_file else None)
+                 video_path=os.path.join(folder, video_file) if video_file else None,
+                 comparison=comparison)
 
 
 def find_saved_measurements(root_folder):
@@ -110,16 +116,23 @@ def load_measurement(folder):
     if not os.path.isfile(os.path.join(folder, DATA_FILE)):
         return _load_old_format(folder)
 
-    with np.load(os.path.join(folder, DATA_FILE)) as data:
-        info = json.loads(str(data["info"]))
-        video = VideoTrack(t=data["video_t"], x=data["video_x"], y=data["video_y"],
-                           fps=info.get("fps", float("nan")))
-        imu = ImuData(t=data["imu_t"], acc=data["imu_acc"], gyro=data["imu_gyro"])
-        markers = [{"t_sync": float(t), "label": str(label)}
-                   for t, label in zip(data["marker_t_sync"], data["marker_label"])]
-    measurement = SynchronizedMeasurement(video=video, imu=imu,
-                                          t_video_event=float(info["t_video_event"]),
-                                          t_imu_event=float(info["t_imu_event"]))
+    try:
+        with np.load(os.path.join(folder, DATA_FILE)) as data:
+            info = json.loads(str(data["info"]))
+            video = VideoTrack(t=data["video_t"], x=data["video_x"], y=data["video_y"],
+                               fps=info.get("fps", float("nan")))
+            imu = ImuData(t=data["imu_t"], acc=data["imu_acc"], gyro=data["imu_gyro"])
+            markers = [{"t_sync": float(t), "label": str(label)}
+                       for t, label in zip(data["marker_t_sync"], data["marker_label"])]
+        measurement = SynchronizedMeasurement(video=video, imu=imu,
+                                              t_video_event=float(info["t_video_event"]),
+                                              t_imu_event=float(info["t_imu_event"]))
+    # what numpy raises for a damaged file: not a zip (ValueError: "pickled data"), cut-off zip
+    # (BadZipFile), empty file (EOFError), an array or info key missing (KeyError);
+    # json / shapes / an event time that is not a number: ValueError or TypeError (e.g. None)
+    except (ValueError, TypeError, EOFError, KeyError, zipfile.BadZipFile) as error:
+        raise ValueError(f"Saved measurement is damaged: "
+                         f"{os.path.basename(folder)}/{DATA_FILE}") from error
     return measurement, _saved_video_path(folder, info), markers, info
 
 

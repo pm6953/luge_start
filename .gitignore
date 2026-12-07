@@ -224,3 +224,6 @@ demo_data/
 
 # Saved measurements of the GUI ("Save measurement"): copies of the videos, too big for git
 results/
+
+# Windows folder settings (created by Explorer, e.g. in data/video/)
+desktop.ini

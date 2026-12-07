@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageTk   # Pillow is installed together with matplotlib
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
+from matplotlib.transforms import blended_transform_factory
 
 from .report import ACC_FORWARD_NAME
 
@@ -77,7 +78,9 @@ class SignalPlot:
         if ax is None:          # plot is hidden
             return
         ax.clear()
-        ax.set_ylabel(self.ylabel)
+        # small fonts: at 900 x 600 the three plots are low (see PlotStack.finish for the titles)
+        ax.set_ylabel(self.ylabel, fontsize=8)
+        ax.tick_params(labelsize=7, pad=1)
         ax.grid(True, alpha=0.3)
 
         if not runs:
@@ -111,7 +114,15 @@ class SignalPlot:
         handles = [h for h in self.ax.get_lines()
                    if h.get_visible() and not h.get_label().startswith("_")]
         if handles:
-            self.ax.legend(handles=handles, loc="upper left", fontsize=8)
+            # ONE row just above the plot (outside the axes): about one text line high and it
+            # never covers the curves; constrained layout keeps the space for it.
+            # Centred on the whole figure width (x) right above this plot (y): centred on the
+            # axes it would stick out on the right at 900 x 600 (the y label shifts the axes).
+            anchor = blended_transform_factory(self.ax.figure.transFigure, self.ax.transAxes)
+            self.ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+                           bbox_transform=anchor, ncol=len(handles), fontsize=7, framealpha=0.7,
+                           borderaxespad=0.2, borderpad=0.2, handlelength=1.0, handletextpad=0.3,
+                           columnspacing=0.7)
         elif self.ax.get_legend() is not None:
             self.ax.get_legend().remove()
 
@@ -208,15 +219,14 @@ class PlotStack:
         self.on_layout_changed = on_layout_changed   # called after a plot was switched on / off
         redraw = self.canvas.draw_idle
         toggle = self._on_plot_toggled
-        # Start view: camera x and the forward acceleration a_x. y, a_y, a_z and the
-        # angular velocity can be switched on with the checkboxes.
-        self.camera = SignalPlot("Camera", "position [m]", ("x", "y"), redraw, toggle,
-                                 hidden_signals=("y",))
-        self.acc = SignalPlot("Acceleration (IMU)", "acceleration [m/s²]",
-                              (ACC_FORWARD_NAME, "a_y", "a_z"), redraw, toggle,
-                              hidden_signals=("a_y", "a_z"))
-        self.gyro = SignalPlot("Angular velocity (IMU)", "angular velocity [°/s]",
-                               ("ω_x", "ω_y", "ω_z"), redraw, toggle, shown=False)
+        # Start view: ALL measured signals (camera x, y; a_x, a_y, a_z; ω_x, ω_y, ω_z).
+        # Single signals or whole plots can be switched off with the checkboxes.
+        # y labels in two lines: the plots are low when all three are shown (900 x 600)
+        self.camera = SignalPlot("Camera", "position\n[m]", ("x", "y"), redraw, toggle)
+        self.acc = SignalPlot("Acceleration (IMU)", "acceleration\n[m/s²]",
+                              (ACC_FORWARD_NAME, "a_y", "a_z"), redraw, toggle)
+        self.gyro = SignalPlot("Angular velocity (IMU)", "angular velocity\n[°/s]",
+                               ("ω_x", "ω_y", "ω_z"), redraw, toggle)
         self.plots = (self.camera, self.acc, self.gyro)
         self.axes = ()
         self.cursor = PlotCursor(self.canvas, on_seek)
@@ -261,7 +271,15 @@ class PlotStack:
         self.on_layout_changed()
 
     def finish(self):
-        """After drawing: cursor lines into the new axes, redraw."""
+        """After drawing: title and x label in small fonts, cursor lines into the new axes, redraw."""
+        # The tab sets its title on the top plot; it becomes the title of the whole figure,
+        # so that it does not collide with the legend above the top plot (same text)
+        top, bottom = self.axes[0], self.axes[-1]
+        title = top.get_title()
+        if title:
+            top.set_title("")
+            self.figure.suptitle(title, fontsize=9)
+        bottom.xaxis.label.set_fontsize(8)
         self.cursor.set_axes(self.axes)
         self.canvas.draw_idle()
 
@@ -371,9 +389,10 @@ class VideoPlayer(ttk.Frame):
             self.current_frame = -1
 
     def show_placeholder(self, text):
-        """Show a grey text instead of a picture."""
+        """Show a grey text instead of a picture (the next show_frame draws a frame again)."""
         self.last_frame = None
         self.photo = None
+        self.current_frame = -1    # otherwise the same frame index would not be drawn again
         self.label.configure(image="", text=text)
 
     def show_image(self, frame):

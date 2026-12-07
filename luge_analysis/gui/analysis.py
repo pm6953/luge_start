@@ -1,14 +1,17 @@
 """
-analysis.py - computes the key figures of a start (velocities, acceleration phase, timing, compression).
+analysis.py - computes the key figures of a start (maximum forward acceleration, velocities,
+acceleration phase, timing, compression). The maximum forward acceleration comes from
+event_detection/imu.py: the value from max_forward_acceleration, its time from detect_imu_peak.
 """
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 from scipy.integrate import cumulative_trapezoid
 
-from ..event_detection.imu import forward_acceleration
+from ..event_detection.imu import detect_imu_peak, forward_acceleration, max_forward_acceleration
 
 VIDEO_SMOOTH_S = 0.10      # moving average on x before differentiating [s]
 IMU_VELOCITY_S = 2.0       # IMU velocity is computed from t = 0 up to this time [s]
@@ -24,6 +27,8 @@ PULL_START_THRESHOLD_MS2 = 0.2
 VELOCITY_AFTER_T0_S = (0.5, 1.0)
 # The only key figure that is also shown in km/h (see format_value)
 MAX_VELOCITY_QUANTITY = "Max velocity (end of the acceleration phase)"
+# Name of the max forward acceleration row (highlighted in the Comparison tab)
+MAX_ACC_QUANTITY = "Maximum forward acceleration"
 
 
 @dataclass
@@ -39,7 +44,11 @@ class StartAnalysis:
     mean_acc: float             # mean acceleration of the phase = v_acc_end_imu / t_acc_end [m/s²]
     v_after_t0_imu: list        # IMU velocity at VELOCITY_AFTER_T0_S after t₀ [m/s] (NaN = no data)
     t_pull_start: float         # start of the pull relative to t₀ [s], negative = before t₀
-    # ---- compression (before t₀)
+    # ---- maximum forward acceleration (event_detection/imu.py: value max_forward_acceleration,
+    #      time detect_imu_peak)
+    t_max_acc: float            # time of the maximum [s] (synchronized axis)
+    max_acc: float              # maximum forward acceleration [m/s²]
+    # ---- compression (at t₀)
     x_extension: float          # position at max extension (t = 0) [m], negative = behind the start
     # ---- curves for the plots (synchronized time axis)
     t_imu: np.ndarray
@@ -50,10 +59,18 @@ class StartAnalysis:
     v_video: np.ndarray         # video velocity [m/s], NaN where the marker is missing
 
 
+def _imu_dict(imu):
+    """ImuData -> the dictionary {"t", "ax", "ay", "az"} that event_detection/imu.py works with.
+
+    Used for a_fwd, the time and the value of the maximum, so all three see the same data.
+    """
+    return {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
+
+
 def imu_forward_acceleration(imu):
     """Forward acceleration [m/s²] with the offset of the rest phase removed
     (the same calculation as for the synchronization: forward_acceleration in event_detection/imu.py)."""
-    return forward_acceleration({"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]})
+    return forward_acceleration(_imu_dict(imu))
 
 
 def _fps(video):
@@ -185,11 +202,22 @@ def analyze_start(measurement):
     v_after_t0_imu = [_value_at(t_imu, v_imu, s) for s in VELOCITY_AFTER_T0_S]
     t_pull_start = find_pull_start(t_imu, a_fwd)
 
+    # ---- maximum forward acceleration (whole recording), both from event_detection/imu.py:
+    #      value = max_forward_acceleration, time = detect_imu_peak (same dictionary as a_fwd) ----
+    imu_dict = _imu_dict(measurement.imu)
+    t_max_acc = detect_imu_peak(imu_dict) - measurement.t_imu_event
+    max_acc = max_forward_acceleration(imu_dict)
+    # sanity check: a_fwd at the time of the maximum must be this value (t_max_acc is a sample)
+    if not np.isclose(_value_at(t_imu, a_fwd, t_max_acc), max_acc, rtol=0.0, atol=1e-9):
+        warnings.warn(f"Maximum forward acceleration {max_acc:.6f} m/s² does not match a_x at its "
+                      f"time ({_value_at(t_imu, a_fwd, t_max_acc):.6f} m/s²).")
+
     return StartAnalysis(
         tracking_jumps=[float(t_video[i]) for i in jumps],
         t_zero_pass=t_zero_pass, v_zero_pass_imu=v_zero_pass_imu,
         t_acc_end=t_acc_end, v_acc_end_imu=v_acc_end_imu,
         mean_acc=mean_acc, v_after_t0_imu=v_after_t0_imu, t_pull_start=t_pull_start,
+        t_max_acc=t_max_acc, max_acc=max_acc,
         x_extension=x_extension,
         t_imu=t_imu, a_forward=a_fwd, v_imu=v_imu,
         t_video=t_video, x_video=x, v_video=v_video)
@@ -216,6 +244,7 @@ def key_figure_groups(result):
                      for s, v in zip(VELOCITY_AFTER_T0_S, r.v_after_t0_imu)]
     return groups + [
         ("Result of the start", [
+            (MAX_ACC_QUANTITY, r.max_acc, "m/s²", "IMU"),
             (MAX_VELOCITY_QUANTITY, r.v_acc_end_imu, "m/s", "IMU"),
             *velocity_rows,
             ("Mean acceleration of the phase", r.mean_acc, "m/s²", "IMU"),
@@ -224,7 +253,7 @@ def key_figure_groups(result):
             ("Duration of the acceleration phase (t₀ until a_x < 0)", r.t_acc_end, "s", "IMU"),
             ("Start of the pull relative to t₀ (negative = before t₀)", r.t_pull_start, "s", "IMU"),
         ]),
-        ("Compression (before t₀)", [
+        ("Compression (at t₀)", [
             ("Depth of the max extension (behind start)", -r.x_extension, "m", "video"),
         ]),
     ]

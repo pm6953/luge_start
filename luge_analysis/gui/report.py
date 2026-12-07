@@ -10,13 +10,18 @@ import cv2
 import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
+from matplotlib.ticker import MultipleLocator
 
-from .analysis import PLOT_RANGE_S, analyze_start, format_value, key_figure_groups
+from .analysis import PLOT_RANGE_S, SEARCH_AFTER_S, analyze_start, format_value, key_figure_groups
 from .data_sources import check_measurement
 from ..event_detection.imu import detect_imu_event, detect_imu_peak, forward_acceleration
 from ..synchronization import movement_time_range
 
 A4_LANDSCAPE = (11.69, 8.27)     # inch
+# Time range [s] of BOTH comparison plots (Comparison tab and its PDF page), t_sync axis.
+# Starts at t₀ (the start itself); e.g. -1.0 also shows the last second before t₀.
+COMPARISON_X_MIN_S = 0.0
+COMPARISON_X_MAX_S = SEARCH_AFTER_S    # the a_x peak is searched until this time (analysis.py)
 MAX_FRAMES = 6                   # video frames on page 4
 # white box behind the marker labels, so they are readable on top of the curves
 MARKER_TEXT_BOX = dict(facecolor="white", edgecolor="purple", alpha=0.85, pad=1.5)
@@ -137,7 +142,8 @@ ACC_FORWARD_NAME = "a_x (forward)"
 
 # Which plots / signals of the Measurement tab are shown:
 #   {plot key: list of visible signal names}, plot key missing or None = plot hidden.
-# The GUI passes its current checkboxes; this is the start view of the GUI.
+# The GUI passes its current checkboxes (stored as "plot_view" when saving). This is only the
+# fallback for older saved measurements without a stored plot view (not the start view of the GUI).
 DEFAULT_PLOT_VIEW = {"camera": ["x"], "acc": [ACC_FORWARD_NAME], "gyro": None}
 
 
@@ -199,6 +205,72 @@ def draw_signals(fig, measurement, markers=(), view=None):
         axes[-1].set_xlim(0, end - shift)     # only the interesting part, starts at 0
 
 
+# Two runs in one plot (Comparison tab and its PDF page): colour, line style and marker of
+# the maximum per run, so the runs can be told apart without colour too
+RUN_COLOURS = {"A": "tab:blue", "B": "tab:orange"}
+RUN_LINE_STYLES = {"A": "-", "B": "--"}
+RUN_MAX_MARKERS = {"A": "o", "B": "s"}
+
+
+def draw_comparison(ax_acc, ax_vel, runs, fontsize=8):
+    """Forward acceleration and IMU velocity of two runs over t_sync, side by side.
+
+    runs  {"A" / "B": (name, StartAnalysis)}; only the runs that are shown
+    Both plots show the same time range COMPARISON_X_MIN_S ... COMPARISON_X_MAX_S, the y range
+    comes only from the data inside it. Draws t₀, the maximum of a_x (the key figure max_acc,
+    only if it lies inside the range) and one legend in ax_acc.
+    The x label is set by the caller (one shared label in the GUI, see ComparisonTab).
+    Used by the Comparison tab and the comparison page of the PDF.
+    """
+    x_min, x_max = COMPARISON_X_MIN_S, COMPARISON_X_MAX_S
+    for key, (name, r) in runs.items():
+        colour, style = RUN_COLOURS[key], RUN_LINE_STYLES[key]
+        ax_acc.plot(r.t_imu, r.a_forward, color=colour, linestyle=style, label=f"{key}: {name}")
+        # the key figure of analyze_start, no own search; outside the range: not drawn
+        if np.isfinite(r.max_acc) and x_min <= r.t_max_acc <= x_max:
+            ax_acc.plot(r.t_max_acc, r.max_acc, RUN_MAX_MARKERS[key], color=colour,
+                        markeredgecolor="black", markersize=6, zorder=4)
+        ax_vel.plot(r.t_imu, r.v_imu, color=colour, linestyle=style)
+    # two lines: in the GUI at 900 x 600 the axes are lower than "velocity [m/s]" in one line
+    ax_acc.set_ylabel("a_x\n[m/s²]", fontsize=fontsize)
+    ax_vel.set_ylabel("velocity\n[m/s]", fontsize=fontsize)
+    for ax in (ax_acc, ax_vel):
+        ax.tick_params(labelsize=fontsize - 1, pad=1)
+        ax.grid(True, alpha=0.3)
+        ax.axhline(0, color="black", linewidth=0.8)
+        if x_min <= 0.0 <= x_max:
+            # clip_on=False + thicker: at x_min = 0 the line lies on the left frame of the plot
+            ax.axvline(0, color="red", linestyle="--", linewidth=1.8, clip_on=False, zorder=3,
+                       label="t₀ max extension" if ax is ax_acc else None)
+        # the same t_sync range in both plots; ticks 0, 1, 2, ... (0.5 s for short ranges)
+        ax.set_xlim(x_min, x_max)
+        ax.xaxis.set_major_locator(MultipleLocator(1.0 if x_max - x_min > 2.0 else 0.5))
+    # one legend for both plots (same colours and line styles), OUTSIDE to the right of the
+    # velocity plot: inside, it covered the curves (the plots are low in the GUI at 900 x 600)
+    handles, labels = ax_acc.get_legend_handles_labels()
+    ax_vel.legend(handles, labels, loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0,
+                  fontsize=fontsize - 1, handlelength=2.5, borderpad=0.3, labelspacing=0.2)
+
+    # y range only from the data inside the shown time range (+ the zero line), 5 % margin
+    for ax, signal in ((ax_acc, "a_forward"), (ax_vel, "v_imu")):
+        values = [np.zeros(1)]                         # the zero line stays visible
+        for _, r in runs.values():
+            inside = (r.t_imu >= x_min) & (r.t_imu <= x_max)
+            values.append(getattr(r, signal)[inside])
+        values = np.concatenate(values)
+        values = values[np.isfinite(values)]
+        low, high = values.min(), values.max()
+        pad = 0.05 * (high - low) if high > low else 0.5
+        ax.set_ylim(low - pad, high + pad)
+
+
+def sync_check_line(check):
+    """One line with the sync check (overview page and comparison page of the PDF)."""
+    if check and np.isfinite(check["correlation"]) and np.isfinite(check["lag"]):
+        return f"Sync check: correlation {check['correlation']:.2f}, best shift {check['lag']:+.2f} s"
+    return "Sync check: could not be computed (too little common data)"
+
+
 # =============================================================================
 # PDF report
 # =============================================================================
@@ -218,11 +290,7 @@ def _overview_page(measurement, result, markers, info):
     ]
     # sync check computed again, the same way as in the GUI (check_measurement)
     check = check_measurement(measurement)
-    if np.isfinite(check["correlation"]) and np.isfinite(check["lag"]):
-        lines.append(f"Sync check: correlation {check['correlation']:.2f}, "
-                     f"best shift {check['lag']:+.2f} s")
-    else:
-        lines.append("Sync check: could not be computed (too little common data)")
+    lines.append(sync_check_line(check))
     if check["warning"]:
         lines.append(f"Sync check warning: {check['warning']}")
     for warning in info.get("sync_warnings", []):
@@ -302,12 +370,72 @@ def _frames_page(measurement, markers, video_path):
     return fig
 
 
-def write_report(pdf_path, measurement, markers=(), info=None, video_path=None):
+def _comparison_page(comparison):
+    """Last page: two runs compared, exactly as shown in the Comparison tab (no new computation).
+
+    comparison  dictionary from ComparisonTab.comparison_for_report:
+        "created"  date and time of the comparison (text)
+        "names"    {"A" / "B": name in the run lists}
+        "results"  {"A" / "B": StartAnalysis}
+        "checks"   {"A" / "B": sync check or None}
+        "rows"     [(group title, [(quantity, text A, text B, text difference, main row?), ...]), ...]
+        "note"     text below the table
+    """
+    names, rows = comparison["names"], comparison["rows"]
+    fig = Figure(figsize=A4_LANDSCAPE)
+    fig.text(0.05, 0.94, "Comparison", fontsize=18, weight="bold")
+    # one line per run: name in its colour, then its sync check (same wording as page 1)
+    for i, key in enumerate(("A", "B")):
+        y = 0.895 - i * 0.035
+        fig.text(0.05, y, f"{key}: {names[key]}", fontsize=11, weight="bold",
+                 color=RUN_COLOURS[key])
+        fig.text(0.55, y, sync_check_line(comparison["checks"][key]), fontsize=9,
+                 family="monospace")
+    fig.text(0.05, 0.80, f"Compared: {comparison['created']}", fontsize=9, family="monospace")
+
+    # overlay plot (same drawing as in the Comparison tab), A solid / B dashed
+    # [left, bottom, width, height]; the space right of ax_vel is for the legend
+    ax_acc = fig.add_axes([0.07, 0.48, 0.42, 0.28])
+    ax_vel = fig.add_axes([0.56, 0.48, 0.19, 0.28])
+    draw_comparison(ax_acc, ax_vel, {key: (names[key], comparison["results"][key])
+                                     for key in ("A", "B")}, fontsize=10)
+    for ax in (ax_acc, ax_vel):
+        ax.set_xlabel("synchronized time [s]", fontsize=10)
+    ax_acc.set_title("Forward acceleration  (t₀ = 0: maximum extension)", fontsize=11)
+    ax_vel.set_title("Velocity (IMU)", fontsize=11)
+
+    # comparison table, one grey title row per group, the main row highlighted
+    ax = fig.add_axes([0.05, 0.07, 0.90, 0.33])
+    ax.axis("off")
+    cells, group_rows, main_rows = [], [], []
+    for title, group in rows:
+        group_rows.append(len(cells) + 1)          # +1: the header row of the table
+        cells.append([title, "", "", ""])
+        for quantity, a, b, difference, main in group:
+            if main:
+                main_rows.append(len(cells) + 1)
+            cells.append([textwrap.shorten(quantity, 80, placeholder=" ..."), a, b, difference])
+    table = ax.table(cellText=cells, colLabels=["Quantity", "Run A", "Run B", "Difference (B − A)"],
+                     colWidths=[0.52, 0.16, 0.16, 0.16], loc="upper left", cellLoc="left")
+    table.auto_set_font_size(False)
+    table.set_fontsize(8)
+    table.scale(1, 1.15)
+    for row, colour in [(r, "#e6e6e6") for r in group_rows] + [(r, "#fff2b3") for r in main_rows]:
+        for col in range(4):
+            table[row, col].set_facecolor(colour)
+            table[row, col].get_text().set_weight("bold")
+    fig.text(0.05, 0.025, comparison["note"], fontsize=9, color="gray")
+    return fig
+
+
+def write_report(pdf_path, measurement, markers=(), info=None, video_path=None, comparison=None):
     """Write the PDF report of a SynchronizedMeasurement to pdf_path.
 
     markers     list of {"t_sync", "label"}
     info        dictionary with name, date, source files, warnings, plot_view (see storage.py)
     video_path  video file for page 4 (None = page 4 is left out)
+    comparison  data of the Comparison tab for an extra last page (None = no such page),
+                see _comparison_page
     Returns pdf_path.
     """
     info = info or {}
@@ -331,6 +459,10 @@ def write_report(pdf_path, measurement, markers=(), info=None, video_path=None):
     frames = _frames_page(measurement, markers, video_path)
     if frames is not None:
         pages.append(frames)
+
+    # last page: the comparison with another run (only if the Comparison tab showed a valid one)
+    if comparison is not None:
+        pages.append(_comparison_page(comparison))
 
     with PdfPages(pdf_path) as pdf:
         for page in pages:
