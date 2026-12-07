@@ -17,16 +17,10 @@ MARKER_ID = 42
 # Measure your print with a ruler - a wrong value scales every position and velocity!
 MARKER_LENGTH_M = 0.11
 
-# Direction of travel in the video. This makes "forward" always positive in the x signal.
-#   None = detect automatically: the last change of direction is always from backward
-#          to forward (the final pull), so the LAST movement before the sled leaves
-#          the picture is forward.
-#   +1   = force: the sled moves to the RIGHT in the video
-#   -1   = force: the sled moves to the LEFT
-# If this is wrong, the "maximum extension" is found at the most FORWARD point instead.
-VIDEO_FORWARD_SIGN = None
-
-# Automatic direction detection: a change of direction only counts if the sled moves
+# Direction of travel in the video (forward = positive x) is detected automatically:
+# the last change of direction is always from backward to forward (the final pull),
+# so the LAST movement before the sled leaves the picture is forward.
+# A change of direction only counts if the sled moves
 # back by more than VIDEO_FORWARD_TURN_M [m] (smaller wiggles are noise). If the last
 # movement is shorter than VIDEO_FORWARD_MIN_MOVEMENT_M [m], a warning is shown,
 # because the detected direction may then be wrong.

@@ -405,8 +405,7 @@ def _handover_distances(labeled):
 def _forward_sign(x_px, detected, metres_per_pixel, warn_list):
     """+1 if the sled moves to the RIGHT in the image, -1 if to the LEFT.
 
-    Uses config.VIDEO_FORWARD_SIGN if it is set (+1 / -1). Otherwise (None) the
-    direction is detected. The athlete rocks the sled back and forth, but the LAST
+    The athlete rocks the sled back and forth, but the LAST
     change of direction is always from backward to forward (the final pull), and
     the sled leaves the picture while still moving forward. So:
       walk back from the last frame where the sled was seen until the movement
@@ -414,10 +413,7 @@ def _forward_sign(x_px, detected, metres_per_pixel, warn_list):
     (The net displacement "end - start" does NOT work: the camera follows the sled
     and the sled often leaves the picture right after the pull has started.)
     """
-    if config.VIDEO_FORWARD_SIGN is not None:
-        return int(np.sign(config.VIDEO_FORWARD_SIGN))
-
-    x_m = x_px[detected] * metres_per_pixel           # only frames where the sled was seen
+    x_m =x_px[detected] * metres_per_pixel           # only frames where the sled was seen
     x_end = x_m[-1]
     tol = config.VIDEO_FORWARD_TURN_M
     extreme, direction = x_end, 0                      # direction of the movement, seen backwards
@@ -436,7 +432,8 @@ def _forward_sign(x_px, detected, metres_per_pixel, warn_list):
         warn_list.append(
             f"Direction of travel detected automatically, but the last movement is only "
             f"{abs(movement_m):.2f} m long - the direction ({'right' if sign > 0 else 'left'}) "
-            "may be wrong. If so, set VIDEO_FORWARD_SIGN = +1 or -1 in config.py.")
+            "may be wrong. The sled should be seen moving forward for a while before it leaves "
+            "the picture.")
     return sign
 
 
@@ -681,4 +678,3 @@ def track_video(video_path, progress_callback=None, debug_video_path=None):
             "forward_sign": forward_sign,
             "marker_distance_m": marker_distance_m, "scale_m_per_px": metres_per_pixel,
             "missing_intervals": missing, "warnings": warn_list}
-print("VIDEO_FORWARD_SIGN =", config.VIDEO_FORWARD_SIGN)
