@@ -233,11 +233,13 @@ Compares two runs, **A** (blue, solid line, ○ maximum) and **B** (orange, dash
 2. signals as in the Measurement tab (the plots and signals that were switched on when saving)
 3. analysis plots as in the Analysis tab
 4. video frames at t₀ and at every marker (only if the video copy exists)
-5. **Comparison** (optional): only if the checkbox "Add comparison to the PDF when saving" in the Comparison
-   tab is on, both runs are loaded (none computing or failed) and the saved measurement is one of them
-   (`[current]`). The page shows the run names, their sync checks, the overlay plot, the comparison table
-   and the date of the comparison. It is a snapshot at the time of saving: the other run is NOT stored in
-   `data.npz`, so the comparison cannot be rebuilt from the saved folder.
+5. **Comparison** (optional): the checkbox "Add comparison to the PDF when saving" in the Comparison tab
+   decides. When it is on, the two runs LOADED in the Comparison tab are added, whatever their source
+   (`[saved]`, `[current]`, `[recording]`) and whichever measurement is saved; both must be loaded (none
+   computing or failed), otherwise the app says why the page is missing. The page shows the run names,
+   their sync checks, the overlay plot, the comparison table and the date of the comparison. It is a
+   snapshot at the time of saving: the compared runs are NOT stored in `data.npz`, so the comparison
+   cannot be rebuilt from the saved folder.
 
 ## IMU: notes and answers
 *This section contains the first notes and answers, written before the measurements. Where they differ

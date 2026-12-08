@@ -47,11 +47,13 @@ def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
         for ax in axes:
             artists.append(ax.axvline(m["t_sync"], color=colour, linestyle=":", linewidth=1.5))
         if label_ax is not None:
-            # x in data coordinates, y = 0.98 of the axes height (get_xaxis_transform)
+            # x in data coordinates, y = 0.98 of the axes height (get_xaxis_transform).
+            # clip_on: a marker outside the shown time range (e.g. before -3 s in the Analysis
+            # tab) has no visible line, so its label must not be drawn next to the plot either
             artists.append(label_ax.text(m["t_sync"], 0.98, " " + prefix + m["label"],
                                          transform=label_ax.get_xaxis_transform(), rotation=90,
                                          va="top", ha="right", fontsize=8, color=colour,
-                                         zorder=10, bbox=box))
+                                         zorder=10, bbox=box, clip_on=True))
     return artists
 
 

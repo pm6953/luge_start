@@ -273,7 +273,7 @@ class LugeStartApp:
         if not name:              # cancelled or empty
             return
         # the comparison shown in the Comparison tab -> extra last page of report.pdf (only the PDF)
-        comparison, comparison_note = self.comparison_tab.comparison_for_report(self.measurement)
+        comparison, comparison_note = self.comparison_tab.comparison_for_report()
         self.status.set("Saving (copying the video) ...")
         self.window.update()      # show the text before the (slow) copying starts
         try:
@@ -301,7 +301,8 @@ class LugeStartApp:
                 f"{storage.DATA_FILE}: the data, so that the measurement can be opened "
                 "again ('[saved] ...' in the Recording list)\n"
                 f"{storage.VIDEO_FILE}{os.path.splitext(self.video_path or '')[1].lower()}: "
-                "a copy of the video")
+                "a copy of the video"
+                + (f"\n\n{comparison_note}" if comparison_note else ""))   # why no comparison page
         if hasattr(os, "startfile"):         # Windows: offer to open the PDF
             if messagebox.askyesno("Save measurement", text + "\n\nOpen the report now?"):
                 os.startfile(report)

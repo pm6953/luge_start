@@ -33,7 +33,7 @@ TK_COLOURS = {"A": "#1f77b4", "B": "#ff7f0e"}      # report.RUN_COLOURS for the 
 # Prefixes in the run lists: where the run comes from
 SAVED, CURRENT, RECORDING = "[saved]", "[current]", "[recording]"
 COMPUTING = "computing…"
-NOT_IN_COMPARISON = "comparison not added: saved measurement is not part of the comparison"
+NOT_ADDED = "comparison not added: "       # start of every reason why the PDF has no comparison page
 # Explanation below the table (one line, so that the table keeps its rows at 900 x 600)
 COMPARISON_NOTE = ("Both runs are aligned at t₀. Small differences can lie within the measurement "
                    "error.  Difference = B − A.  '–' = no data.")
@@ -535,26 +535,29 @@ class ComparisonTab(ttk.Frame):
     # -------------------------------------------------------------------------
     # Comparison page of the PDF ("Save measurement" in the main window)
     # -------------------------------------------------------------------------
-    def comparison_for_report(self, measurement):
+    def comparison_for_report(self):
         """
         Data for the comparison page of report.pdf, built from what this tab shows (nothing is
-        computed again). measurement = the SynchronizedMeasurement that is being saved.
+        computed again). The checkbox decides: when it is on, the two LOADED runs are added,
+        whatever they are ([saved], [current], [recording]) and whichever measurement is saved.
         Returns (comparison or None, message or None):
-            None, None     no page: checkbox off, fewer than two runs, a run computing or failed
-            None, text     no page: the saved measurement is not one of the two runs
+            None, text     no page; text says why (checkbox off, or a run not loaded, still
+                           computing or failed: then there is nothing to compare)
             dict, None     the page (see report._comparison_page)
+        The text is shown in the message line, the status line and the "saved" dialog.
         """
         if not self.add_to_pdf.get():
-            return None, None
+            return None, NOT_ADDED + "the checkbox 'Add comparison to the PDF when saving' is off"
         self.update_view()            # [current] may be another measurement by now
         view = self.view
-        if view is None or len(view["runs"]) < 2 or view["pending"]:
-            return None, None
+        for key in ("A", "B"):        # both runs must be LOADED (choosing in the list is not enough)
+            if self.side[key]["label"] is None:
+                return None, NOT_ADDED + f"Run {key} is not loaded (choose a run and press Load)"
+            if self.jobs[key] is not None:
+                return None, NOT_ADDED + f"Run {key} is still computing"
+            if view is None or key not in view["runs"]:
+                return None, NOT_ADDED + f"Run {key} could not be loaded"
         runs = view["runs"]
-        # the run being saved must be [current] (the same object as in the main window)
-        if not any(self._kind(name) == CURRENT and run.measurement is measurement
-                   for name, run in runs.values()):
-            return None, NOT_IN_COMPARISON
         return {
             "created": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "names": {key: name for key, (name, _) in runs.items()},
