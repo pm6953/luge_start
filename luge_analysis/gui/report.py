@@ -335,8 +335,8 @@ def _overview_page(measurement, result, markers, info):
 
     note = ("t = 0: maximum extension (rearmost point). x = 0: start position of the sled. "
             "Velocity (video) = derivative of the marker position; velocity (IMU) = forward "
-            "acceleration integrated from t = 0 with v = 0 (only right if t = 0 really is the "
-            "rearmost point). Acceleration phase = t = 0 until a_x is below 0 again (end of the pull "
+            "velocity of event_detection/imu.py (forward_velocity, drift removed), shown from t = 0; it is "
+            "not set to 0 at t = 0. Acceleration phase = t = 0 until a_x is below 0 again (end of the pull "
             "as the sled feels it; the hands are not measured). '–' = no data, e.g. marker not "
             "visible at that moment.")
     fig.text(0.05, 0.015, textwrap.fill(note, 170), fontsize=8, color="gray")

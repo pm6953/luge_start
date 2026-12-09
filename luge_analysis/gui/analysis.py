@@ -8,12 +8,12 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from scipy.integrate import cumulative_trapezoid
 
-from ..event_detection.imu import detect_imu_peak, forward_acceleration, max_forward_acceleration
+from ..event_detection.imu import (detect_imu_peak, forward_acceleration, forward_velocity,
+                                   max_forward_acceleration)
 
 VIDEO_SMOOTH_S = 0.10      # moving average on x before differentiating [s]
-IMU_VELOCITY_S = 2.0       # IMU velocity is computed from t = 0 up to this time [s]
+IMU_VELOCITY_S = 2.0       # IMU velocity (forward_velocity) is used from t = 0 up to this time [s]
 SEARCH_AFTER_S = 4.0       # a_x peak and x = 0 passage are searched until this time [s]
 PLOT_RANGE_S = (-3.0, 4.0) # time range shown in the Analysis plots [s]
 # The sled cannot jump: a marker position that moves faster than this from one frame to
@@ -36,11 +36,11 @@ class StartAnalysis:
     tracking_jumps: list        # times [s] where the video position jumps (tracking error)
     # ---- x = 0 passage (only for the plots)
     t_zero_pass: float          # sled back at the start position x = 0 [s] (= time from t₀)
-    v_zero_pass_imu: float      # velocity at x = 0 passage (IMU, integrated) [m/s]
+    v_zero_pass_imu: float      # velocity at x = 0 passage (IMU, forward_velocity) [m/s]
     # ---- acceleration phase (t₀ until a_x < 0)
     t_acc_end: float            # end of the acceleration phase [s] (= its duration)
     v_acc_end_imu: float        # velocity at the end of the acceleration phase (IMU) [m/s]
-    mean_acc: float             # mean acceleration of the phase = v_acc_end_imu / t_acc_end [m/s²]
+    mean_acc: float             # mean acceleration of the phase = (v_acc_end_imu - v(t₀)) / t_acc_end [m/s²]
     v_after_t0_imu: list        # IMU velocity at VELOCITY_AFTER_T0_S after t₀ [m/s] (NaN = no data)
     t_pull_start: float         # start of the pull relative to t₀ [s], negative = before t₀
     # ---- maximum forward acceleration (event_detection/imu.py: value max_forward_acceleration,
@@ -182,12 +182,15 @@ def analyze_start(measurement):
     if near.any():
         i_peak = int(np.flatnonzero(near)[np.argmax(a_fwd[near])])
 
-    # IMU velocity: integral of a_x from t₀ (v = 0) until IMU_VELOCITY_S, NaN elsewhere
+    # IMU velocity: forward_velocity of event_detection/imu.py (Julius), taken unchanged.
+    # Shown only from t₀ until IMU_VELOCITY_S, NaN elsewhere. It is NOT set to 0 at t₀:
+    # its value there is whatever forward_velocity gives (about -0.1 ... -0.2 m/s in test_7 - test_11).
+    v_forward = forward_velocity(_imu_dict(measurement.imu))     # whole recording [m/s]
     v_imu = np.full(len(t_imu), nan)
     from_zero = np.flatnonzero((t_imu >= 0) & (t_imu <= IMU_VELOCITY_S))
     if len(from_zero) > 1:
         i0, i1 = from_zero[0], from_zero[-1] + 1
-        v_imu[i0:i1] = cumulative_trapezoid(a_fwd[i0:i1], t_imu[i0:i1], initial=0)
+        v_imu[i0:i1] = v_forward[i0:i1]
     v_zero_pass_imu = _value_at(t_imu, v_imu, t_zero_pass)
 
     # ---- acceleration phase: t₀ until a_x < 0 --------------------------------
@@ -195,8 +198,11 @@ def analyze_start(measurement):
     if np.isfinite(t_acc_end) and t_acc_end <= 0:
         t_acc_end = nan          # the pull must come after t₀
     v_acc_end_imu = _value_at(t_imu, v_imu, t_acc_end)
-    # mean acceleration of the phase = velocity at its end / its duration (v = 0 at t₀)
-    mean_acc = v_acc_end_imu / t_acc_end if np.isfinite(t_acc_end) else nan
+    # mean acceleration of the phase [m/s²] = change of velocity / duration
+    #     mean_acc = (v_acc_end_imu - v(t₀)) / t_acc_end      [m/s] / [s] = [m/s²]
+    # v(t₀) = forward_velocity at t₀ (interpolated), it is not 0, so it must be subtracted
+    v_t0 = _value_at(t_imu, v_forward, 0.0)
+    mean_acc = (v_acc_end_imu - v_t0) / t_acc_end if np.isfinite(t_acc_end) else nan
     # NaN if the IMU velocity does not reach this time (recording too short or > IMU_VELOCITY_S)
     v_after_t0_imu = [_value_at(t_imu, v_imu, s) for s in VELOCITY_AFTER_T0_S]
     t_pull_start = find_pull_start(t_imu, a_fwd)
