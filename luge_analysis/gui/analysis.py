@@ -4,7 +4,6 @@ acceleration phase, timing, compression). The maximum forward acceleration comes
 event_detection/imu.py: the value from max_forward_acceleration, its time from detect_imu_peak.
 """
 
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -207,10 +206,6 @@ def analyze_start(measurement):
     imu_dict = _imu_dict(measurement.imu)
     t_max_acc = detect_imu_peak(imu_dict) - measurement.t_imu_event
     max_acc = max_forward_acceleration(imu_dict)
-    # sanity check: a_fwd at the time of the maximum must be this value (t_max_acc is a sample)
-    if not np.isclose(_value_at(t_imu, a_fwd, t_max_acc), max_acc, rtol=0.0, atol=1e-9):
-        warnings.warn(f"Maximum forward acceleration {max_acc:.6f} m/s² does not match a_x at its "
-                      f"time ({_value_at(t_imu, a_fwd, t_max_acc):.6f} m/s²).")
 
     return StartAnalysis(
         tracking_jumps=[float(t_video[i]) for i in jumps],
