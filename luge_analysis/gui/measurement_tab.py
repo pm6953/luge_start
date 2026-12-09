@@ -16,7 +16,7 @@ from .widgets import PlotStack, Timeline, VideoPlayer
 # =============================================================================
 # "Measurement" tab
 # =============================================================================
-# Explanation of t₀ shown above the plots
+# Explanation of t₀ shown above the plots (text of a Label, shown as it is)
 T0_NOTE = (
     "ℹ t₀ (red dashed line) = maximum extension: the rearmost point of the sled, where it "
     "stops moving backward and starts moving forward (velocity = 0).  "
@@ -39,10 +39,11 @@ class MeasurementTab(ttk.Frame):
         content.columnconfigure(1, weight=6)
         content.rowconfigure(0, weight=1)
 
-        # The plots start at t = 0 (start of the shown recording), NOT at the
-        # synchronization event. Conversion between the clocks:
+        # The plots start at t = 0 (start of the shown range), NOT at t₀. Conversion
+        # between the clocks:
         #   plot time = video.t - video_shift
-        #   plot time = t_sync  - sync_shift   (t_sync: event = 0, used for markers / saving)
+        #   plot time = t_sync  - sync_shift   (t_sync: synchronized time, t₀ = 0;
+        #                                        used for markers and saving)
         self.video_shift = 0.0
         self.sync_shift = 0.0
         self.current_video = None              # VideoTrack that is shown (None = no video)
@@ -76,7 +77,7 @@ class MeasurementTab(ttk.Frame):
         self.timeline.pack(side="bottom", fill="x", pady=(4, 0))
         self.player.pack(fill="both", expand=True)
 
-        # ---- plots (notebook step 5) -------------------------------------------
+        # ---- plots: camera position, acceleration, angular velocity (PlotStack) --
         graph_panel = ttk.Frame(content)
         graph_panel.grid(row=0, column=1, sticky="nsew")
         # a plot switched on / off -> draw everything again with the last data
@@ -151,9 +152,9 @@ class MeasurementTab(ttk.Frame):
         same_data = all(a is b for a, b in zip((video, imu, measurement), self.last_data))
         self.last_data = (video, imu, measurement)
         # ---- plot time: every plot starts at t = 0 ------------------------------
-        # synchronized: t = 0 is the start of the range where BOTH devices
-        #               recorded; the event (t_sync = 0) is only the reference
-        #               for the synchronization and is shown as a red line
+        # synchronized: t = 0 is the start of the movement range where BOTH devices
+        #               recorded (movement_time_range); t₀ (t_sync = 0) is only the
+        #               reference of the synchronization and is shown as a red line
         # otherwise:    t = 0 is the first sample of each device
         if measurement is not None:
             video, imu = measurement.video, measurement.imu
@@ -201,14 +202,16 @@ class MeasurementTab(ttk.Frame):
         imu_plot_events = all_events + imu_events
 
         # ---- plot 1: x, y from the video tracking -------------------------------
-        # a "run" = (time axis, signals as columns, run label, colour) - see SignalPlot.draw
+        # a "run" = (time axis, signals as columns, run label, colour) - see SignalPlot.draw;
+        # label and colour are None: SignalPlot.draw does not use them
         camera_runs = ([(t_video, np.column_stack([video.x, video.y]), None, None)]
                        if video is not None else [])
         self.stack.camera.draw(camera_runs, "No video loaded", events=all_events)
 
         # ---- plot 2: acceleration ------------------------------------------------
-        # a_x = forward acceleration with the rest offset removed (forward_acceleration,
-        # the same signal as for the event detection); a_y, a_z filtered as loaded
+        # a_x = forward acceleration with the rest offset removed (imu_forward_signal ->
+        # forward_acceleration, the same signal as for the event detection);
+        # a_y, a_z filtered as loaded
         acc_runs, gyro_runs = [], []
         if imu is not None:
             acc_runs = [(t_imu, np.column_stack([a_forward, imu.acc[:, 1], imu.acc[:, 2]]),
@@ -309,7 +312,8 @@ class MeasurementTab(ttk.Frame):
             self.marker_list.insert("end", f"{m['t_sync'] - self.sync_shift:.2f} s   {m['label']}")
 
     def _markers_changed(self, notify=True):
-        """Update list and plots; notify=True also tells the main window (Analysis tab)."""
+        """Update list and plots; notify=True also calls on_markers_changed (the main
+        window then redraws the Analysis tab with the new markers)."""
         self._fill_marker_list()
         self._draw_markers()
         self.stack.canvas.draw_idle()
@@ -317,7 +321,8 @@ class MeasurementTab(ttk.Frame):
             self.on_markers_changed()
 
     def _draw_markers(self):
-        """Purple dotted line in every plot, label in the top plot."""
+        """Purple dotted line per marker in every plot, label in the top plot
+        (only for a synchronized measurement: markers are stored in synchronized time)."""
         for artist in self.marker_artists:
             try:
                 artist.remove()

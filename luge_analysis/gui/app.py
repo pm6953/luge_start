@@ -1,5 +1,5 @@
 """
-app.py - main window: Recording list, load / save buttons, tabs and status line.
+app.py - main window: Recording list, load / save / open / live buttons, tabs and status line.
 """
 
 import os
@@ -44,7 +44,7 @@ class LugeStartApp:
         self.recording_name = "measurement"   # default name when saving
         self.saved_folder = None   # folder of a loaded saved measurement (None = raw files)
 
-        # Status text at the bottom of the window (StringVar, notebook step 4)
+        # Status text at the bottom of the window (a StringVar: setting it updates the label)
         self.status = tk.StringVar(value="Choose a recording and press 'Load data'.")
 
         # ---- row of buttons ----------------------------------------------------
@@ -74,7 +74,7 @@ class LugeStartApp:
         tk.Label(window, textvariable=self.status, bg="lightgray", anchor="w",
                  relief="sunken", padx=8, pady=4).pack(side="bottom", fill="x", padx=10, pady=10)
 
-        # ---- tabs (notebook step 6) --------------------------------------------
+        # ---- tabs: Measurement, Analysis, Comparison --------------------------------
         notebook = ttk.Notebook(window)
         notebook.pack(fill="both", expand=True, padx=10)
         self.measurement_tab = MeasurementTab(notebook)
@@ -262,7 +262,9 @@ class LugeStartApp:
                         + (", original video not found)" if video_path is None else ")"))
 
     def save_measurement(self):
-        """Save video, signals and markers into a new folder in results/."""
+        """Save the measurement into a new folder in results/ (see storage.save_measurement):
+        report.pdf (+ the comparison page if the Comparison tab allows it), data.npz with
+        signals and markers, and a copy of the video."""
         if self.measurement is None:
             messagebox.showinfo("Save measurement",
                                 "Nothing to save: load a recording with video AND IMU first "
@@ -344,7 +346,8 @@ class LugeStartApp:
         self.refresh_plots()
 
     def refresh_plots(self):
-        """Redraw the measurement tab with the currently loaded data."""
+        """Redraw the Measurement tab (and its sync check) and the Analysis tab with the
+        currently loaded data; warnings and sync errors go to the status line."""
         try:
             self.measurement_tab.show(self.video, self.imu, self.measurement)
         except Exception as error:
@@ -372,4 +375,4 @@ def run_app():
     """Create the Tk window, build the GUI in it and run until the window is closed."""
     window = tk.Tk()
     LugeStartApp(window)
-    window.mainloop()   # keeps the window open (notebook step 1)
+    window.mainloop()   # handles the events and keeps the window open until it is closed

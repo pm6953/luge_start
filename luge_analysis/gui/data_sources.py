@@ -1,5 +1,7 @@
 """
-data_sources.py - the only place where the GUI calls the other modules (tracking, IMU, synchronization).
+data_sources.py - loading and synchronizing for the GUI: the only GUI module that calls track_video,
+filter_imu_csv, synchronize and check_synchronization. (Some GUI modules import a few helpers
+directly: event_detection.imu, movement_time_range, the marker detector in live_recording.py.)
 """
 
 import os
@@ -21,7 +23,8 @@ from ..video_tracking import track_video
 def load_video(path, progress_callback=None):
     """Video file -> VideoTrack  (uses track_video of video_tracking.py).
 
-    progress_callback(frame, n_frames) is called for every frame (progress in the status line).
+    progress_callback(frame, n_frames) is called for every frame (progress in the status line
+    of the main window, or in the video panel of the Comparison tab).
     """
     track = track_video(path, progress_callback=progress_callback)
     t = np.asarray(track["t"], dtype=float)

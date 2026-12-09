@@ -1,7 +1,4 @@
 """
-video_tracking.py                 Owner: Ines
-=================
-
 Requirement: "Use camera and marker to measure starting movement x, y".
 
 We go through a recorded video frame by frame, find the ArUco markers on the

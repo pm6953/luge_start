@@ -1,6 +1,6 @@
 # r-prefix = raw string (backslashes are kept literally)
 r"""
-event_detection/video.py          Owner: Ines
+event_detection/video.py       
 ========================
 
 Requirement: "Detect the maximum extension event in the video signal".

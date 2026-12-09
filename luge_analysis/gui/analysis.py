@@ -46,7 +46,7 @@ class StartAnalysis:
     t_max_acc: float            # time of the maximum [s] (synchronized axis)
     max_acc: float              # maximum forward acceleration [m/s²]
     # ---- compression (at t₀)
-    x_extension: float          # position at max extension (t = 0) [m], negative = behind the start
+    x_extension: float          # position at max extension (t₀ = 0) [m], negative = behind the start
     # ---- curves for the plots (synchronized time axis)
     t_imu: np.ndarray
     a_forward: np.ndarray       # forward acceleration [m/s²]
@@ -58,7 +58,8 @@ class StartAnalysis:
 def _imu_dict(imu):
     """ImuData -> the dictionary {"t", "ax", "ay", "az"} that event_detection/imu.py works with.
 
-    Used for a_fwd, the time and the value of the maximum, so all three see the same data.
+    Used for a_fwd, the IMU velocity and the time and value of the maximum, so all of them
+    see the same data.
     """
     return {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
 
@@ -160,7 +161,8 @@ def analyze_start(measurement):
     t_imu = measurement.imu_t_sync
     a_fwd = imu_forward_acceleration(measurement.imu)
 
-    # peak of a_x: the end of the acceleration phase is searched after it
+    # peak of a_x between -1 s and SEARCH_AFTER_S: the end of the acceleration phase is searched
+    # after it
     i_peak = None
     near = (t_imu >= -1.0) & (t_imu <= SEARCH_AFTER_S)
     if near.any():

@@ -60,7 +60,7 @@ class AnalysisTab(ttk.Frame):
         left.rowconfigure(1, weight=3, uniform="left")
         self.winfo_toplevel().minsize(*MIN_WINDOW_SIZE)
 
-        # video player: jump to a frame, cursor line in the plots 
+        # video player: jump to a frame, cursor line in the plots
         video_panel = ttk.LabelFrame(left, text="Video", padding=6)
         video_panel.grid(row=0, column=0, sticky="nsew")
         # timeline packed FIRST at the bottom: its buttons always stay visible,
@@ -105,7 +105,7 @@ class AnalysisTab(ttk.Frame):
         # break the note into lines at the current width of the panel
         note.bind("<Configure>", lambda event: note.configure(wraplength=max(200, event.width - 10)))
 
-        # plots: velocity, position, acceleration (same drawing as in report.pdf) 
+        # plots: velocity, position, acceleration (same drawing as page 3 of report.pdf)
         self.figure = Figure(figsize=(6, 5), dpi=100, layout="constrained")
         self.canvas = FigureCanvasTkAgg(self.figure, master=content)
         self.canvas.get_tk_widget().grid(row=0, column=1, sticky="nsew")
@@ -162,7 +162,7 @@ class AnalysisTab(ttk.Frame):
             except RuntimeError:
                 self.player.show_placeholder("Video could not be opened - only the plots")
 
-        # timeline: the time range of the plots, t₀ = 0 
+        # timeline: the time range of the plots, synchronized time (t₀ = 0)
         if result is None:
             self.timeline.frame_times = None
             self.timeline.set_range(0.0, 0.0, time_value=0.0)

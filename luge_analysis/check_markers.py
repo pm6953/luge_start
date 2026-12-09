@@ -1,7 +1,4 @@
 """
-check_markers.py                  Owner: Ines
-================
-
 Check BEFORE (or right after) recording that both ArUco markers are detected.
 It uses exactly the same detector and settings as the video analysis (config.py).
 

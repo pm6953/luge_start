@@ -1,6 +1,4 @@
 """
-synchronization.py                Owner: Ines
-==================
 
 Requirement: "Bring both measurements onto one common time axis".
 

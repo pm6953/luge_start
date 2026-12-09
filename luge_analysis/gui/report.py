@@ -60,7 +60,11 @@ def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
 def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     """Velocity (large), position and forward acceleration of a StartAnalysis r.
 
-    Used by the Analysis tab and page 3 of the PDF. Draws into three existing axes.
+    Used by the Analysis tab and page 3 of the PDF. Draws into three existing axes that
+    share the x axis (synchronized time, t₀ = 0):
+        ax_vel   IMU velocity with the key-figure points, ax_pos  video position x,
+        ax_acc   forward acceleration a_x
+        markers  list of {"t_sync", "label"}, drawn as purple dotted lines
     """
     # ---- velocity over time (main plot) ----------------------------------------
     ax_vel.plot(r.t_imu, r.v_imu, color="tab:blue", alpha=0.8,
@@ -116,7 +120,8 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     end = min(r.t_imu[-1], r.t_video[-1], PLOT_RANGE_S[1])
     if start < end:
         ax_acc.set_xlim(start, end)          # sharex: applies to all three plots
-        # y range only from the values inside the shown time range (+ 10 % margin)
+        # Only the acceleration plot: y range from the values inside the shown time range
+        # (+ 10 % margin). Velocity and position keep matplotlib's automatic y range.
         for ax, t, values in ((ax_acc, r.t_imu, r.a_forward),):
             inside = (t >= start) & (t <= end) & np.isfinite(values)
             if inside.any():
@@ -131,7 +136,8 @@ def imu_forward_signal(imu):
                 time of the biggest forward acceleration [s],
                 time of the maximum extension [s] or None if it is not found)
     Both times on the IMU clock (uses forward_acceleration, detect_imu_peak and
-    detect_imu_event of event_detection/imu.py).
+    detect_imu_event of event_detection/imu.py). Used for the event lines of the
+    Measurement tab and of page 2 of the PDF.
     """
     imu_dict = {"t": imu.t, "ax": imu.acc[:, 0], "ay": imu.acc[:, 1], "az": imu.acc[:, 2]}
     try:
@@ -168,7 +174,8 @@ def draw_signals(fig, measurement, markers=(), view=None):
     The synchronized signals exactly like the Measurement tab of the GUI:
     same time axis (starts at 0), same event lines, only the plots and signals
     that are switched on in view (see DEFAULT_PLOT_VIEW).
-    Used for page 2 of the PDF.
+    Used for page 2 of the PDF. Draws into the empty Figure fig; nothing is drawn
+    if view switches off all plots.
     """
     view = DEFAULT_PLOT_VIEW if view is None else view
     video, imu = measurement.video, measurement.imu
@@ -225,6 +232,7 @@ def draw_comparison(ax_acc, ax_vel, runs, fontsize=8):
     comes only from the data inside it. Draws t₀, the maximum of a_x (the key figure max_acc,
     only if it lies inside the range) and one legend in ax_acc.
     The x label is set by the caller (one shared label in the GUI, see ComparisonTab).
+    fontsize: size of the axis labels (ticks and legend 1 point smaller).
     Used by the Comparison tab and the comparison page of the PDF.
     """
     x_min, x_max = COMPARISON_X_MIN_S, COMPARISON_X_MAX_S
@@ -280,7 +288,10 @@ def sync_check_line(check):
 # PDF report
 # =============================================================================
 def _overview_page(measurement, result, markers, info):
-    """Page 1: title, files, event times, sync check, warnings, key figures table, marker list."""
+    """Page 1: title, files, event times, sync check, warnings, key figures table, marker list.
+
+    result: StartAnalysis of the measurement; info: see write_report. Returns the Figure.
+    """
     fig = Figure(figsize=A4_LANDSCAPE)
     fig.text(0.05, 0.94, f"Luge start measurement: {info.get('name', '')}",
              fontsize=18, weight="bold")
@@ -347,7 +358,10 @@ def _overview_page(measurement, result, markers, info):
 
 
 def _frames_page(measurement, markers, video_path):
-    """Video frames at t = 0 and at the markers (None if there is no video file)."""
+    """Page 4: video frames at t₀ and at the markers (at most MAX_FRAMES pictures).
+
+    Returns the Figure, or None if there is no video file or it cannot be opened.
+    """
     if video_path is None:
         return None
     moments = [(0.0, "t₀ max extension")] + [(m["t_sync"], m["label"]) for m in markers]
@@ -385,6 +399,7 @@ def _comparison_page(comparison):
         "checks"   {"A" / "B": sync check or None}
         "rows"     [(group title, [(quantity, text A, text B, text difference, main row?), ...]), ...]
         "note"     text below the table
+    Returns the Figure.
     """
     names, rows = comparison["names"], comparison["rows"]
     fig = Figure(figsize=A4_LANDSCAPE)

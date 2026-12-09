@@ -1,5 +1,5 @@
 """
-comparison_tab.py - "Comparison" tab: two runs side by side (videos, one overlay plot, key figures table).
+comparison_tab.py - "Comparison" tab: two runs side by side (videos, overlay plots, key figures table).
 """
 
 import os
@@ -64,7 +64,11 @@ def _is_number(value):
 
 
 def _sync_line(check):
-    """One line with the sync check (same wording as sync_check_text in data_sources.py)."""
+    """One line with the sync check below a run list ("sync check: –" if not available).
+
+    Same numbers as report.sync_check_line, in lower case and without the "could not be
+    computed" text.
+    """
     if not check or not (_is_number(check.get("correlation")) and _is_number(check.get("lag"))):
         return "sync check: –"
     return f"sync check: correlation {check['correlation']:.2f}, best shift {check['lag']:+.2f} s"
@@ -151,7 +155,8 @@ def _compute_recording(name, files, results, cancel):
 
 
 class ComparisonTab(ttk.Frame):
-    """Two runs (saved, currently loaded or raw recording): videos, one plot, one table."""
+    """Two runs (saved, currently loaded or raw recording): videos, a_x and velocity plots,
+    one table."""
 
     def __init__(self, parent, get_current=None):
         """Build the tab inside `parent` (the ttk.Notebook of the main window).
@@ -262,7 +267,7 @@ class ComparisonTab(ttk.Frame):
             if widget is self.timeline.frame_entry or str(widget.cget("text")) in ("Frame:", "Go"):
                 widget.pack_forget()
 
-        # ---- one plot: a_x and IMU velocity of both runs side by side, cursor line ----------
+        # ---- one figure: a_x and IMU velocity plots side by side, both runs in each ----------
         self.figure = Figure(figsize=(6, 2), dpi=100, layout="constrained")
         self.canvas = FigureCanvasTkAgg(self.figure, master=self.content)
         self.canvas.get_tk_widget().grid(row=2, column=0, sticky="nsew", pady=(4, 0))
@@ -722,7 +727,8 @@ class ComparisonTab(ttk.Frame):
         if not self.shown or start >= end:
             self.timeline.set_range(0.0, 0.0, time_value=0.0)
             return
-        # other runs: start at t₀, so both runs are seen at the maximum extension
+        # a video changed (other run loaded): start at t₀, so both runs are seen at the
+        # maximum extension; otherwise stay at the current time
         self.timeline.set_range(start, end, time_value=0.0 if changed else None)
 
     def _on_time(self, t_sync):

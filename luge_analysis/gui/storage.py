@@ -63,7 +63,8 @@ def save_measurement(root_folder, name, measurement, video_path=None, markers=()
 
 def _write_measurement(folder, now, name, measurement, video_path, markers, extra_info,
                        comparison=None):
-    """Write the three files of a measurement into the (new, empty) folder."""
+    """Write the files of a measurement into the (new, empty) folder: the video copy (only if
+    the video file exists), data.npz and report.pdf."""
     # ---- copy of the video (unchanged, so every frame still fits the signals) ----
     video_file = None
     if video_path is not None and os.path.isfile(video_path):
@@ -110,8 +111,9 @@ def find_saved_measurements(root_folder):
 
 def load_measurement(folder):
     """
-    Load a folder written by save_measurement.
+    Load a folder written by save_measurement (or the older CSV format, see _load_old_format).
     Returns (measurement, video_path or None, markers, info).
+    Raises ValueError if data.npz is damaged.
     """
     if not os.path.isfile(os.path.join(folder, DATA_FILE)):
         return _load_old_format(folder)

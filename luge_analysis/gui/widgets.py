@@ -19,9 +19,13 @@ PLAYBACK_SPEEDS = (0.1, 0.25, 0.5, 0.75, 1, 1.5, 2)   # choices in the "Speed" l
 
 
 # =============================================================================
-# Building blocks of the Measurement tab (one class per job)
+# Building blocks of the GUI tabs (one class per job). SignalPlot and PlotStack are used
+# by the Measurement tab; PlotCursor, VideoPlayer and Timeline also by the Analysis and
+# Comparison tabs (VideoPlayer also by the live recording window).
 # =============================================================================
-MAX_SKIP_FRAMES = 15              # read on (instead of jumping in the file) up to this many frames
+# VideoPlayer: up to this many frames ahead, read on instead of seeking in the file
+# (seeking is slow, reading on is fast while playing)
+MAX_SKIP_FRAMES = 15
 
 
 class SignalPlot:
@@ -41,7 +45,7 @@ class SignalPlot:
         self.signal_names = signal_names   # e.g. ("a_x", "a_y", "a_z")
         self.redraw = redraw               # function that redraws the canvas
         self.toggle_plot = toggle_plot     # function called when the plot is shown / hidden
-        self.lines = {}                    # signal name -> list of matplotlib lines (one per run)
+        self.lines = {}                    # signal name -> list of matplotlib lines (set by draw)
         # True = the whole plot is shown
         self.shown = tk.BooleanVar(value=shown)
         # One BooleanVar per signal: True = visible. Kept when new data is loaded.
@@ -62,13 +66,15 @@ class SignalPlot:
 
     def draw(self, runs, empty_text, events=()):
         """
-        Draw the signals.
+        Clear the axes and draw the signals (nothing happens while the plot is hidden).
             runs         list of (t, signals, run label, colour), one entry per run:
                            t        time axis [s], shape (N,)
                            signals  array of shape (N, number of signals)
-                         colour None: one run, every signal in its own colour (Measurement tab)
-            empty_text   text shown when there is no data (runs is empty)
+                         Run label and colour are not used: every signal gets one line
+                         in the next matplotlib default colour, labelled with its name.
+            empty_text   grey text in the middle of the axes when runs is empty
             events       vertical lines: list of (time [s], legend text, colour, line style)
+        Afterwards apply_visibility hides the unticked signals and builds the legend.
         """
         self.lines = {name: [] for name in self.signal_names}
         ax = self.ax
@@ -199,8 +205,8 @@ class PlotCursor:
 
 class PlotStack:
     """
-    The plots Camera / Acceleration / Angular velocity below each other on one
-    time axis (sharex), with their checkboxes and the time cursor.
+    The plots Camera / Acceleration / Angular velocity of the Measurement tab below each
+    other on one time axis (sharex), with their checkboxes and the time cursor.
     Only the plots that are ticked get an axes.
     """
 
