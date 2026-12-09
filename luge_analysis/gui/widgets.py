@@ -21,7 +21,6 @@ PLAYBACK_SPEEDS = (0.1, 0.25, 0.5, 0.75, 1, 1.5, 2)   # choices in the "Speed" l
 # =============================================================================
 # Building blocks of the Measurement tab (one class per job)
 # =============================================================================
-LINE_STYLES = ("-", "--", ":")    # signal 1, 2, 3 of a plot when several runs are shown
 MAX_SKIP_FRAMES = 15              # read on (instead of jumping in the file) up to this many frames
 
 
@@ -68,8 +67,6 @@ class SignalPlot:
                            t        time axis [s], shape (N,)
                            signals  array of shape (N, number of signals)
                          colour None: one run, every signal in its own colour (Measurement tab)
-                         otherwise:   each run in its colour, the signals with different
-                                      line styles
             empty_text   text shown when there is no data (runs is empty)
             events       vertical lines: list of (time [s], legend text, colour, line style)
         """
@@ -90,12 +87,7 @@ class SignalPlot:
 
         for t, signals, run_label, colour in runs:
             for i, name in enumerate(self.signal_names):
-                if colour is None:
-                    (line,) = ax.plot(t, signals[:, i], label=name)
-                else:
-                    (line,) = ax.plot(t, signals[:, i], color=colour,
-                                      linestyle=LINE_STYLES[i % len(LINE_STYLES)],
-                                      label=f"{run_label}: {name}")
+                (line,) = ax.plot(t, signals[:, i], label=name)
                 self.lines[name].append(line)
         for event_time, label, color, style in events:
             ax.axvline(event_time, color=color, linestyle=style, linewidth=1.5, label=label)
