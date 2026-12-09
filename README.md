@@ -173,13 +173,13 @@ so every position, velocity and the depth of the extension scale with it.
 
 Shown in the Analysis tab, in the Comparison tab and in `report.pdf` (`gui/analysis.py`, `analyze_start` and
 `key_figure_groups`). Time axis: synchronized time, t₀ = 0 = maximum extension. a_x = forward acceleration
-as loaded (5 Hz low-pass, rest offset removed), no extra smoothing. IMU velocity = integral of a_x from t₀ with
-v(t₀) = 0, computed up to `IMU_VELOCITY_S` = 2.0 s. "–" = no data.
+as loaded (5 Hz low-pass, rest offset removed), no extra smoothing. IMU velocity = `forward_velocity` of
+`event_detection/imu.py` (integral of a_x over the whole recording, slow drift removed with a high-pass filter),
+taken unchanged and shown from t₀ up to `IMU_VELOCITY_S` = 2.0 s. It is not set to 0 at t₀ (about −0.14 to
+−0.21 m/s in test_7, test_9 and test_11). "–" = no data.
 
-The sync uses a different IMU velocity (integral from the start of the recording with a high-pass filter
-against drift, `forward_velocity`) than the key figures (plain integral of a_x from t₀ with v(t₀) = 0, no drift
-correction). This is intended: the sync needs a long signal, the key figures only look at the first seconds
-after t₀.
+The sync (`refine_offset`, `check_synchronization`) and the key figures use the same IMU velocity
+(`forward_velocity`).
 
 8 key figures in 3 groups:
 
@@ -189,7 +189,7 @@ after t₀.
 | | Max velocity (end of the acceleration phase) [m/s, km/h] | IMU velocity at the end of the acceleration phase | IMU |
 | | Velocity 0.5 s after t₀ [m/s] | IMU velocity 0.5 s after t₀ (`VELOCITY_AFTER_T0_S` = (0.5, 1.0)). If the acceleration phase is shorter than the time given, the value lies after the end of the phase (e.g. test_7: duration 0.61 s) | IMU |
 | | Velocity 1.0 s after t₀ [m/s] | IMU velocity 1.0 s after t₀ (as above) | IMU |
-| | Mean acceleration of the phase [m/s²] | max velocity / duration of the acceleration phase | IMU |
+| | Mean acceleration of the phase [m/s²] | (max velocity − IMU velocity at t₀) / duration of the acceleration phase | IMU |
 | Timing | Duration of the acceleration phase (t₀ until a_x < 0) [s] | from t₀ to the first zero crossing of a_x (from ≥ 0 to < 0) after the a_x peak; this peak is the largest a_x between t = −1 s and `SEARCH_AFTER_S` = 4.0 s (`find_acceleration_end`) | IMU |
 | | Start of the pull relative to t₀ (negative = before t₀) [s] | start of the connected part with a_x > `PULL_START_THRESHOLD_MS2` = 0.2 m/s² that contains t₀; "–" if a_x ≤ 0.2 at t₀, or if the connected part already starts at the beginning of the recording (`find_pull_start`) | IMU |
 | Compression (at t₀) | Depth of the max extension (behind start) [m] | distance of the position x at t₀ behind the start position x = 0 | video |
@@ -294,7 +294,7 @@ Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
   5. exact time by linear interpolation between the two samples
   - The velocity AFTER the pull is not used for the event. For the synchronization (`refine_offset`,
     `check_synchronization`) the IMU velocity is `forward_velocity` (whole recording, same high-pass filter);
-    for the key figures it is the plain integral of a_x from t₀ (see "Key figures").
+    the key figures use the same `forward_velocity` (see "Key figures").
   - In the video (`event_detection/video.py`) the final pull starts when the velocity reaches 90 % of its
     maximum, and the event is the last pronounced minimum of x(t) before it.
 - In the ax plot the event lies in the rising POSITIVE part before the ax peak (sled is braked at the back).
@@ -376,9 +376,10 @@ Xsens DOT Manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
   the code; from the raw Euler angles of the Xsens file, assuming `Euler_Y` is the pitch angle, as
   g·Δsin(pitch) within 0–4 s after t₀) gives up to about 0.05 m/s² (test_11), 0.21 m/s² (test_9) and
   0.31 m/s² (test_7).
-- The IMU velocity of the key figures is only reliable for a short time after t₀: it is the plain integral of
-  a_x from t₀ without drift correction and is only computed up to `IMU_VELOCITY_S` = 2.0 s
-  (`gui/analysis.py`, `analyze_start`).
+- The IMU velocity of the key figures is `forward_velocity`: its high-pass filter against drift
+  (`IMU_VELOCITY_HIGHPASS_HZ` in `config.py`) also changes slow parts of the movement. In test_7, test_9 and
+  test_11 its values after t₀ are 0.07–0.25 m/s lower than a plain integral of a_x from t₀ with v(t₀) = 0, and
+  it is not 0 at t₀. It is only shown up to `IMU_VELOCITY_S` = 2.0 s (`gui/analysis.py`, `analyze_start`).
 - The maximum forward acceleration is taken over the whole IMU recording; it only belongs to the start pull
   if the recording contains nothing else with a larger forward acceleration.
 - The sync check checks the consistency of video and IMU, it is not an independent validation: the offset was
