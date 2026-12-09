@@ -7,12 +7,10 @@ event_detection/imu.py: the value from max_forward_acceleration, its time from d
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 
 from ..event_detection.imu import (detect_imu_peak, forward_acceleration, forward_velocity,
                                    max_forward_acceleration)
 
-VIDEO_SMOOTH_S = 0.10      # moving average on x before differentiating [s]
 IMU_VELOCITY_S = 2.0       # IMU velocity (forward_velocity) is used from t = 0 up to this time [s]
 SEARCH_AFTER_S = 4.0       # a_x peak and x = 0 passage are searched until this time [s]
 PLOT_RANGE_S = (-3.0, 4.0) # time range shown in the Analysis plots [s]
@@ -55,7 +53,6 @@ class StartAnalysis:
     v_imu: np.ndarray           # IMU velocity [m/s], NaN outside 0 ... IMU_VELOCITY_S
     t_video: np.ndarray
     x_video: np.ndarray         # position [m]
-    v_video: np.ndarray         # video velocity [m/s], NaN where the marker is missing
 
 
 def _imu_dict(imu):
@@ -75,13 +72,6 @@ def imu_forward_acceleration(imu):
 def _fps(video):
     """Frame rate of the video; if it is not valid, computed from the time axis."""
     return video.fps if np.isfinite(video.fps) and video.fps > 0 else 1 / np.median(np.diff(video.t))
-
-
-def _smooth_x(video):
-    """Position x with a moving average over VIDEO_SMOOTH_S (NaN where x is missing)."""
-    window = max(1, int(round(VIDEO_SMOOTH_S * _fps(video))))
-    # min_periods=window: a value next to a gap stays NaN instead of being averaged over fewer frames
-    return pd.Series(video.x).rolling(window, center=True, min_periods=window).mean().to_numpy()
 
 
 def _value_at(t, values, t_query):
@@ -157,16 +147,10 @@ def analyze_start(measurement):
     """SynchronizedMeasurement -> StartAnalysis (all key figures and the curves for the plots)."""
     nan = float("nan")
 
-    # ---- video: position and velocity ----------------------------------------
+    # ---- video: position ----------------------------------------------------
     t_video = measurement.video_t_sync
     x = measurement.video.x
-    x_smooth = _smooth_x(measurement.video)
-    v_video = np.gradient(x_smooth, measurement.video.t)
-    # A tracking jump would give a huge, wrong velocity -> no velocity around a jump
     jumps = find_tracking_jumps(measurement.video)
-    window = max(1, int(round(VIDEO_SMOOTH_S * _fps(measurement.video))))
-    for i in jumps:
-        v_video[max(0, i - window):i + window + 2] = nan
     # depth of the max extension: x at t₀ relative to the start position x = 0
     x_extension = _value_at(t_video, x, 0.0)
 
@@ -221,7 +205,7 @@ def analyze_start(measurement):
         t_max_acc=t_max_acc, max_acc=max_acc,
         x_extension=x_extension,
         t_imu=t_imu, a_forward=a_fwd, v_imu=v_imu,
-        t_video=t_video, x_video=x, v_video=v_video)
+        t_video=t_video, x_video=x)
 
 
 def key_figure_groups(result):

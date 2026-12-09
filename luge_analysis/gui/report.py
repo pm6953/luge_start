@@ -63,8 +63,6 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     Used by the Analysis tab and page 3 of the PDF. Draws into three existing axes.
     """
     # ---- velocity over time (main plot) ----------------------------------------
-    ax_vel.plot(r.t_video, r.v_video, color="tab:orange", linewidth=2,
-                label="velocity (video)")
     ax_vel.plot(r.t_imu, r.v_imu, color="tab:blue", alpha=0.8,
                 label="velocity (IMU, from t = 0)")
     # the values of the key figures table (IMU)
@@ -110,14 +108,10 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     if start < end:
         ax_acc.set_xlim(start, end)          # sharex: applies to all three plots
         # y range only from the values inside the shown time range (+ 10 % margin)
-        for ax, t, values in ((ax_vel, r.t_video, r.v_video), (ax_acc, r.t_imu, r.a_forward)):
+        for ax, t, values in ((ax_acc, r.t_imu, r.a_forward),):
             inside = (t >= start) & (t <= end) & np.isfinite(values)
             if inside.any():
                 low, high = values[inside].min(), values[inside].max()
-                if ax is ax_vel:          # the IMU velocity must fit as well
-                    v = r.v_imu[np.isfinite(r.v_imu)]
-                    if len(v):
-                        low, high = min(low, v.min()), max(high, v.max())
                 pad = 0.1 * (high - low + 1e-9)
                 ax.set_ylim(low - pad, high + pad)
 
@@ -334,7 +328,7 @@ def _overview_page(measurement, result, markers, info):
     ax.text(0, 1, text, va="top", fontsize=9, family="monospace", transform=ax.transAxes)
 
     note = ("t = 0: maximum extension (rearmost point). x = 0: start position of the sled. "
-            "Velocity (video) = derivative of the marker position; velocity (IMU) = forward "
+            "Velocity (IMU) = forward "
             "velocity of event_detection/imu.py (forward_velocity, drift removed), shown from t = 0; it is "
             "not set to 0 at t = 0. Acceleration phase = t = 0 until a_x is below 0 again (end of the pull "
             "as the sled feels it; the hands are not measured). '–' = no data, e.g. marker not "
