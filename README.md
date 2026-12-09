@@ -45,7 +45,7 @@ python main.py
    Play / slider / click in a plot move video and cursor together; **Add marker** marks a moment.
    The sync check shows whether video and IMU fit together.
 4. **Analysis** tab: the key figures of the start (see "Key figures" below)
-   with video player and velocity / position / acceleration plots.
+   with video player and plots of the IMU velocity, the position x (video) and the forward acceleration.
 5. **Comparison** tab: two runs side by side (see "Comparison tab" below).
 6. **Save measurement**: one folder per measurement in `results/` with `report.pdf` (see "PDF report"),
    `data.npz` (signals + markers) and a copy of the video. It appears as `[saved] ...` in the Recording
@@ -102,7 +102,7 @@ Every Python file starts with a short description of what it does.
 | `luge_analysis/synchronization.py` | synchronisation of both measurements + sync check |
 | `luge_analysis/gui/app.py` | main window: Recording list, Load data, Save measurement, tabs, status line |
 | `luge_analysis/gui/measurement_tab.py` | Measurement tab: video + synchronized plots, markers, sync check display, explanation of t₀ |
-| `luge_analysis/gui/analysis_tab.py` | Analysis tab: video player, key figures table, velocity plots |
+| `luge_analysis/gui/analysis_tab.py` | Analysis tab: video player, key figures table, plots of IMU velocity, position x and forward acceleration |
 | `luge_analysis/gui/comparison_tab.py` | Comparison tab: two runs with videos, overlay plot and comparison table; data for the PDF comparison page |
 | `luge_analysis/gui/live_recording.py` | Live recording window: camera picture with live marker check, record button |
 | `luge_analysis/gui/widgets.py` | video player, time slider, plots, cursor |
