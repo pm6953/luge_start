@@ -307,7 +307,7 @@ class ComparisonTab(ttk.Frame):
         self.bind("<Map>", lambda event: self.update_view()
                   if any(self._kind(self.side[key]["label"]) == CURRENT for key in ("A", "B"))
                   else (self._update_current_label(), self._update_hints()))
-        self.view = None      # what is shown: {"runs", "sources", "pending"} (see update_view)
+        self.view = None      # what is shown: {"runs", "sources"} (see update_view)
         self.refresh_runs()
 
     def _set_row_weights(self, height):
@@ -646,7 +646,7 @@ class ComparisonTab(ttk.Frame):
 
         self.shown = {key: run for key, (_, run) in runs.items()}
         # kept for the PDF page (comparison_for_report): exactly what is shown
-        self.view = {"runs": runs, "sources": sources, "pending": pending_keys}
+        self.view = {"runs": runs, "sources": sources}
         self._fill_table(runs, sources, pending_keys)
         self._draw_plots(runs if "IMU" in sources else {})
         self._open_videos(loaded, runs, pending_keys)
