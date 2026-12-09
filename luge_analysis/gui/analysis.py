@@ -11,9 +11,9 @@ import numpy as np
 from ..event_detection.imu import (detect_imu_peak, forward_acceleration, forward_velocity,
                                    max_forward_acceleration)
 
-IMU_VELOCITY_S = 2.0       # IMU velocity (forward_velocity) is used from t = 0 up to this time [s]
 SEARCH_AFTER_S = 4.0       # a_x peak and x = 0 passage are searched until this time [s]
-PLOT_RANGE_S = (-3.0, 4.0) # time range shown in the Analysis plots [s]
+# time range [s] shown in the Analysis plots (t₀ = 0); the IMU velocity v_imu is given in this range
+PLOT_RANGE_S = (-1.0, 4.0)
 # The sled cannot jump: a marker position that moves faster than this from one frame to
 # the next is a tracking error (e.g. marker A and B mixed up) [m/s]
 JUMP_SPEED_MS = 8.0
@@ -50,7 +50,7 @@ class StartAnalysis:
     # ---- curves for the plots (synchronized time axis)
     t_imu: np.ndarray
     a_forward: np.ndarray       # forward acceleration [m/s²]
-    v_imu: np.ndarray           # IMU velocity [m/s], NaN outside 0 ... IMU_VELOCITY_S
+    v_imu: np.ndarray           # IMU velocity [m/s], NaN outside PLOT_RANGE_S
     t_video: np.ndarray
     x_video: np.ndarray         # position [m]
 
@@ -167,11 +167,11 @@ def analyze_start(measurement):
         i_peak = int(np.flatnonzero(near)[np.argmax(a_fwd[near])])
 
     # IMU velocity: forward_velocity of event_detection/imu.py (Julius), taken unchanged.
-    # Shown only from t₀ until IMU_VELOCITY_S, NaN elsewhere. It is NOT set to 0 at t₀:
+    # Given only inside PLOT_RANGE_S (-1 ... 4 s), NaN elsewhere. It is NOT set to 0 at t₀:
     # its value there is whatever forward_velocity gives (about -0.1 ... -0.2 m/s in test_7 - test_11).
     v_forward = forward_velocity(_imu_dict(measurement.imu))     # whole recording [m/s]
     v_imu = np.full(len(t_imu), nan)
-    from_zero = np.flatnonzero((t_imu >= 0) & (t_imu <= IMU_VELOCITY_S))
+    from_zero = np.flatnonzero((t_imu >= PLOT_RANGE_S[0]) & (t_imu <= PLOT_RANGE_S[1]))
     if len(from_zero) > 1:
         i0, i1 = from_zero[0], from_zero[-1] + 1
         v_imu[i0:i1] = v_forward[i0:i1]
@@ -187,7 +187,7 @@ def analyze_start(measurement):
     # v(t₀) = forward_velocity at t₀ (interpolated), it is not 0, so it must be subtracted
     v_t0 = _value_at(t_imu, v_forward, 0.0)
     mean_acc = (v_acc_end_imu - v_t0) / t_acc_end if np.isfinite(t_acc_end) else nan
-    # NaN if the IMU velocity does not reach this time (recording too short or > IMU_VELOCITY_S)
+    # NaN if the IMU velocity does not reach this time (recording too short or outside PLOT_RANGE_S)
     v_after_t0_imu = [_value_at(t_imu, v_imu, s) for s in VELOCITY_AFTER_T0_S]
     t_pull_start = find_pull_start(t_imu, a_fwd)
 

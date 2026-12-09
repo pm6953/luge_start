@@ -19,8 +19,8 @@ from ..synchronization import movement_time_range
 
 A4_LANDSCAPE = (11.69, 8.27)     # inch
 # Time range [s] of BOTH comparison plots (Comparison tab and its PDF page), t_sync axis.
-# Starts at t₀ (the start itself); e.g. -1.0 also shows the last second before t₀.
-COMPARISON_X_MIN_S = 0.0
+# Starts 1 s before t₀ (the last backward swing), the same range as the Analysis plots (PLOT_RANGE_S).
+COMPARISON_X_MIN_S = -1.0
 COMPARISON_X_MAX_S = SEARCH_AFTER_S    # the a_x peak is searched until this time (analysis.py)
 MAX_FRAMES = 6                   # video frames on page 4
 # white box behind the marker labels, so they are readable on top of the curves
@@ -48,7 +48,7 @@ def draw_markers(axes, markers, label_ax=None, colour="purple", prefix=""):
             artists.append(ax.axvline(m["t_sync"], color=colour, linestyle=":", linewidth=1.5))
         if label_ax is not None:
             # x in data coordinates, y = 0.98 of the axes height (get_xaxis_transform).
-            # clip_on: a marker outside the shown time range (e.g. before -3 s in the Analysis
+            # clip_on: a marker outside the shown time range (e.g. before -1 s in the Analysis
             # tab) has no visible line, so its label must not be drawn next to the plot either
             artists.append(label_ax.text(m["t_sync"], 0.98, " " + prefix + m["label"],
                                          transform=label_ax.get_xaxis_transform(), rotation=90,
@@ -64,7 +64,7 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
     """
     # ---- velocity over time (main plot) ----------------------------------------
     ax_vel.plot(r.t_imu, r.v_imu, color="tab:blue", alpha=0.8,
-                label="velocity (IMU, from t = 0)")
+                label="velocity (IMU)")
     # the values of the key figures table (IMU)
     if np.isfinite(r.v_zero_pass_imu):
         ax_vel.plot(r.t_zero_pass, r.v_zero_pass_imu, "s", color="green",
@@ -73,7 +73,9 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
         ax_vel.plot(r.t_acc_end, r.v_acc_end_imu, "D", color="tab:blue",
                     label=f"end of acceleration (max): {r.v_acc_end_imu:.2f} m/s")
     ax_vel.set_ylabel("velocity [m/s]")
-    ax_vel.set_title("Velocity of the start  (t₀ = 0: maximum extension)")
+    # title of the whole figure, not of ax_vel: the legend above ax_vel would cover an axes title
+    # (the same as the Measurement tab, PlotStack.finish)
+    ax_vel.figure.suptitle("Velocity of the start  (t₀ = 0: maximum extension)", fontsize=9)
 
     # ---- position and acceleration (for orientation) ---------------------------
     ax_pos.plot(r.t_video, r.x_video, color="tab:orange", label="position x (video)")
@@ -99,7 +101,14 @@ def draw_analysis(ax_vel, ax_pos, ax_acc, r, markers=()):
             ax.axvline(r.t_zero_pass, color="green", linestyle=":",
                        label="x = 0 passage" if ax is ax_vel else None)
     draw_markers(axes, markers, label_ax=ax_vel)
-    for ax in axes:
+    # velocity plot: legend ABOVE the plot in 3 columns, so it covers neither the curve, the two
+    # markers nor the t₀ line (inside the plot, "lower right" and "upper left" covered them in the
+    # Analysis tab for test_7, test_9, test_11, test_13, test_14)
+    # compact spacing like the Measurement tab legend, so it fits the plot width at 900 x 600
+    ax_vel.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=3, fontsize=7, framealpha=0.85,
+                  borderaxespad=0.2, borderpad=0.2, handlelength=1.0, handletextpad=0.3,
+                  columnspacing=0.7)
+    for ax in (ax_pos, ax_acc):
         ax.legend(loc="best", fontsize=8)
 
     # ---- show the interesting part around the start ----------------------------
@@ -329,7 +338,7 @@ def _overview_page(measurement, result, markers, info):
 
     note = ("t = 0: maximum extension (rearmost point). x = 0: start position of the sled. "
             "Velocity (IMU) = forward "
-            "velocity of event_detection/imu.py (forward_velocity, drift removed), shown from t = 0; it is "
+            "velocity of event_detection/imu.py (forward_velocity, drift removed), shown from t = -1 s to 4 s; it is "
             "not set to 0 at t = 0. Acceleration phase = t = 0 until a_x is below 0 again (end of the pull "
             "as the sled feels it; the hands are not measured). '–' = no data, e.g. marker not "
             "visible at that moment.")
@@ -391,8 +400,9 @@ def _comparison_page(comparison):
 
     # overlay plot (same drawing as in the Comparison tab), A solid / B dashed
     # [left, bottom, width, height]; the space right of ax_vel is for the legend
-    ax_acc = fig.add_axes([0.07, 0.48, 0.42, 0.28])
-    ax_vel = fig.add_axes([0.56, 0.48, 0.19, 0.28])
+    # both plots equally wide and high (the same time range -> the same scale)
+    ax_acc = fig.add_axes([0.07, 0.48, 0.31, 0.28])
+    ax_vel = fig.add_axes([0.45, 0.48, 0.31, 0.28])
     draw_comparison(ax_acc, ax_vel, {key: (names[key], comparison["results"][key])
                                      for key in ("A", "B")}, fontsize=10)
     for ax in (ax_acc, ax_vel):

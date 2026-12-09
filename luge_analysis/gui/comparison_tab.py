@@ -670,7 +670,7 @@ class ComparisonTab(ttk.Frame):
             return
         # side by side (one shared x label): stacked plots would need more height
         ax_acc, ax_vel = self.figure.subplots(1, 2, sharex=True,
-                                              gridspec_kw={"width_ratios": [3, 2]})
+                                              gridspec_kw={"width_ratios": [1, 1]})
         # the same drawing as on the comparison page of the PDF (report.draw_comparison)
         draw_comparison(ax_acc, ax_vel, {key: (name, run.result) for key, (name, run) in runs.items()})
         self.figure.supxlabel("synchronized time [s]", fontsize=8)
