@@ -437,8 +437,8 @@ Xsens DOT manual: https://www.xsens.com/hubfs/Downloads/Manuals/Xsens%20DOT%20Us
 ## Use of AI tools
 
 - Tools: Claude Code with the models Claude Sonnet and Claude Opus.
-- Used for: help during the implementation, help in understanding the code, and keeping the structure of the project. Support in creating the Readme.
-- The first estimate of the x accelerations in "IMU: notes and answers" came from an AI. It is marked there as a guess, the real measured values are much lower.
+- Used for: help during the implementation, help in understanding the code, and keeping the structure of the project. Support in creating the README.
+- The first estimate of the x accelerations in "IMU: notes and answers" came from Claude Opus. It is marked there as a guess, the real measured values are much lower.
 
 
 ## References
